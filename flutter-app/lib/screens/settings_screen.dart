@@ -1,68 +1,102 @@
 import 'package:flutter/material.dart';
 import '../services/audio_controller.dart';
 import '../theme/elysion_theme.dart';
+import '../widgets/elysion_brand.dart';
 
-class SettingsScreen extends StatelessWidget {
-  final ElysionAppController ctrl;
+class SettingsScreen extends StatefulWidget {
+  final ElysionController ctrl;
   const SettingsScreen({super.key, required this.ctrl});
 
-  static const _bgModes = [
-    ('mesh', 'Облачный Mesh', '4 цвета обложки (GLSL 120 FPS)'),
-    ('silk', 'Шёлковый Mesh', 'Глубокий жидкий шёлк'),
-    ('bloom', 'OLED-гало', 'Свечение вокруг обложки'),
-    ('static', 'Статичный', 'Экономия заряда'),
-  ];
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
 
-  void _openChangelog(BuildContext context) {
+class _SettingsScreenState extends State<SettingsScreen> {
+  void _showChangePinDialog() {
+    final tc = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: const Color(0xFF18121B),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Text('Сменить PIN-код', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+        content: TextField(
+          controller: tc,
+          keyboardType: TextInputType.number,
+          maxLength: 4,
+          style: const TextStyle(color: Colors.white, letterSpacing: 6, fontSize: 20),
+          decoration: InputDecoration(
+            hintText: '4 цифры',
+            hintStyle: const TextStyle(color: Colors.white38, letterSpacing: 1),
+            filled: true,
+            fillColor: cAlpha(Colors.white, 0.08),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена', style: TextStyle(color: Colors.white54))),
+          TextButton(
+            onPressed: () {
+              final v = tc.text.trim();
+              if (v.length == 4 && int.tryParse(v) != null) {
+                widget.ctrl.setPinCode(v);
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('PIN-код обновлён')));
+              }
+            },
+            child: Text('Сохранить', style: TextStyle(color: widget.ctrl.palette.c2, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showChangelog() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF120B24),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: cAlpha(Colors.white, 0.2), borderRadius: BorderRadius.circular(4)))),
-              const SizedBox(height: 16),
-              const Text('История обновлений', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
-              const SizedBox(height: 14),
-              for (int idx = 0; idx < elysionNativeChangelog.length; idx++)
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: cAlpha(Colors.white, idx == 0 ? 0.10 : 0.05),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: idx == 0 ? cAlpha(ctrl.palette.c2, 0.45) : cAlpha(Colors.white, 0.08)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                            decoration: BoxDecoration(
-                              gradient: idx == 0 ? LinearGradient(colors: [ctrl.palette.c1, ctrl.palette.c2]) : null,
-                              color: idx == 0 ? null : cAlpha(Colors.white, 0.12),
-                              borderRadius: BorderRadius.circular(999),
+      backgroundColor: const Color(0xF5140F17),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.65,
+        builder: (_, sc) => ListView(
+          controller: sc,
+          padding: const EdgeInsets.fromLTRB(22, 16, 22, 32),
+          children: [
+            Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4)))),
+            const SizedBox(height: 16),
+            const Text('История обновлений', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 16),
+            ...elysionNativeChangelog.map((item) => Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    radius: 18,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: cAlpha(widget.ctrl.palette.c2, 0.22),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(item.version, style: TextStyle(color: widget.ctrl.palette.c2, fontWeight: FontWeight.w800, fontSize: 12)),
                             ),
-                            child: Text(elysionNativeChangelog[idx].version, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('«${elysionNativeChangelog[idx].name}»', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white)),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(elysionNativeChangelog[idx].description, style: TextStyle(fontSize: 12, height: 1.45, color: cAlpha(Colors.white, 0.72))),
-                    ],
+                            const SizedBox(width: 10),
+                            Text('«${item.name}»', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(item.description, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.45)),
+                      ],
+                    ),
                   ),
-                ),
-            ],
-          ),
+                )),
+          ],
         ),
       ),
     );
@@ -71,151 +105,451 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: ctrl,
-      builder: (_, __) {
-        final pal = ctrl.palette;
+      animation: widget.ctrl,
+      builder: (context, _) {
+        final ctrl = widget.ctrl;
+        final p = ctrl.palette;
+        final mb = (ctrl.cacheSizeBytes / (1024 * 1024)).toStringAsFixed(1);
+        final userName = (ctrl.currentUser ?? 'he') == 'he' ? 'Рома' : 'Маша';
+
         return Scaffold(
           backgroundColor: kBgDark,
-          appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, title: const Text('Настройки', style: TextStyle(fontWeight: FontWeight.w800))),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-            children: [
-              _sectionCard(
-                title: 'Акцентная палитра',
-                child: GridView.builder(
-                  shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 8, crossAxisSpacing: 8, childAspectRatio: 2.5),
-                  itemCount: elysionPalettes.length,
-                  itemBuilder: (_, i) {
-                    final p = elysionPalettes[i];
-                    final on = p.id == ctrl.paletteId;
-                    return InkWell(
-                      onTap: () => ctrl.setPalette(p.id),
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(color: on ? cAlpha(Colors.white, 0.14) : cAlpha(Colors.white, 0.05), borderRadius: BorderRadius.circular(16), border: Border.all(color: on ? p.c2 : cAlpha(Colors.white, 0.10))),
-                        child: Row(
-                          children: [
-                            Container(width: 16, height: 16, decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [p.c1, p.c2]))),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white))),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 14),
-              _sectionCard(
-                title: 'Живой фон плеера (GLSL 120 FPS)',
-                child: GridView.builder(
-                  shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 8, crossAxisSpacing: 8, childAspectRatio: 2.1),
-                  itemCount: _bgModes.length,
-                  itemBuilder: (_, i) {
-                    final m = _bgModes[i];
-                    final on = m.$1 == ctrl.playerBgStyle;
-                    return InkWell(
-                      onTap: () => ctrl.setPlayerBgStyle(m.$1),
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(color: on ? cAlpha(Colors.white, 0.14) : cAlpha(Colors.white, 0.05), borderRadius: BorderRadius.circular(16), border: Border.all(color: on ? pal.c2 : cAlpha(Colors.white, 0.10))),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(m.$2, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
-                            const SizedBox(height: 2),
-                            Text(m.$3, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: cAlpha(Colors.white, 0.55))),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 14),
-              _sectionCard(
-                title: 'Офлайн-кэш треков',
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Сохранено в памяти: ${ctrl.cachedTracksCount} тр.', style: TextStyle(fontSize: 12, color: cAlpha(Colors.white, 0.72))),
-                    TextButton(
-                      onPressed: () async {
-                        await ctrl.clearAudioCache();
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Офлайн-кэш очищен')));
-                      },
-                      child: const Text('Очистить'),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              InkWell(
-                onTap: () => _openChangelog(context),
-                borderRadius: BorderRadius.circular(24),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: kCardGlass, borderRadius: BorderRadius.circular(24), border: Border.all(color: kCardBorder)),
-                  child: Row(
+          body: AmbientBackdrop(
+            c1: p.c1,
+            c2: p.c2,
+            child: SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                children: [
+                  // Header matching Web v3.2
+                  Row(
                     children: [
-                      const Icon(Icons.history_rounded, color: Colors.white70),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('История обновлений', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
-                            Text('Elysion Native $elysionNativeVersion · «$elysionNativeVersionName»', style: TextStyle(fontSize: 11, color: cAlpha(Colors.white, 0.55))),
-                          ],
+                      TapScale(
+                        onTap: () => Navigator.of(context).pop(),
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: cAlpha(Colors.white, 0.08),
+                            border: Border.all(color: cAlpha(Colors.white, 0.12)),
+                          ),
+                          child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(color: cAlpha(Colors.white, 0.10), borderRadius: BorderRadius.circular(999)),
-                        child: Text(elysionNativeVersion, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: pal.c2)),
+                      const SizedBox(width: 14),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Настройки', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                          Text('Персональные настройки · $userName', style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+                        ],
                       ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 18),
+
+                  // 1. Внешний вид + Живой фон плеера
+                  GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionHeader(Icons.palette_outlined, 'Внешний вид', 'Акцентная палитра интерфейса', p),
+                        const SizedBox(height: 14),
+                        GridView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: elysionPalettes.length,
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            crossAxisSpacing: 10,
+                            mainAxisSpacing: 10,
+                            childAspectRatio: 1.85,
+                          ),
+                          itemBuilder: (_, i) {
+                            final pal = elysionPalettes[i];
+                            final active = ctrl.paletteId == pal.id;
+                            return TapScale(
+                              onTap: () { ctrl.haptic(); ctrl.setPalette(pal.id); },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: active ? cAlpha(Colors.white, 0.14) : cAlpha(Colors.white, 0.05),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: active ? cAlpha(Colors.white, 0.45) : cAlpha(Colors.white, 0.09)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(width: 14, height: 14, decoration: BoxDecoration(shape: BoxShape.circle, color: pal.c1)),
+                                        const SizedBox(width: 6),
+                                        Container(width: 14, height: 14, decoration: BoxDecoration(shape: BoxShape.circle, color: pal.c2)),
+                                      ],
+                                    ),
+                                    Text(
+                                      pal.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 18),
+                        const Text('Живой фон плеера (120 FPS)', style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 2),
+                        const Text('Адаптация под цвета обложки трека', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                        const SizedBox(height: 12),
+                        GridView.count(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: 1.75,
+                          children: [
+                            _bgCard('Облачный Mesh', '4 цвета обложки', ctrl.playerBgMode == 'mesh', p, () => ctrl.setPlayerBgMode('mesh')),
+                            _bgCard('Шёлковый Mesh', 'Глубокий жидкий шёлк', ctrl.playerBgMode == 'silk', p, () => ctrl.setPlayerBgMode('silk')),
+                            _bgCard('OLED-гало', 'Свечение вокруг обложки', ctrl.playerBgMode == 'bloom', p, () => ctrl.setPlayerBgMode('bloom')),
+                            _bgCard('Статичный', 'Экономия заряда', ctrl.playerBgMode == 'static', p, () => ctrl.setPlayerBgMode('static')),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 2. «Сейчас играет»
+                  GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionHeader(Icons.monitor_heart_outlined, '«Сейчас играет»', 'Жесты, тактильный отклик и экран', p),
+                        const SizedBox(height: 8),
+                        _toggleRow('Свайп обложки для смены трека', 'Листай влево/вправо по обложке и мини-плееру', ctrl.swipeCoverEnabled, p, (v) => ctrl.setBoolSetting('elysion_swipe_cover', v)),
+                        _toggleRow('Авто-открытие текста песни', 'Сразу загружать текст при смене трека', ctrl.autoOpenLyrics, p, (v) => ctrl.setBoolSetting('elysion_auto_lyrics', v)),
+                        _toggleRow('Отключить эффекты вибрации', 'Убрать тактильный отклик на вкладках и жестах', ctrl.disableHaptics, p, (v) => ctrl.setBoolSetting('elysion_no_haptics', v)),
+                        _toggleRow('Не гасить экран в плеере', 'Удобно держать текст песни открытым', ctrl.keepScreenOn, p, (v) => ctrl.setBoolSetting('elysion_keep_screen', v)),
+                        _toggleRow('3D-параллакс обложки', 'Мягкий наклон обложки от гироскопа', ctrl.parallaxEnabled, p, (v) => ctrl.setBoolSetting('elysion_parallax', v)),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 3. Воспроизведение и звук (Эквалайзер + Таймер сна)
+                  GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionHeader(Icons.headphones_rounded, 'Воспроизведение и звук', 'Эквалайзер и таймер сна', p),
+                        const SizedBox(height: 14),
+                        const Text('Эквалайзер / Bass Boost', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        GridView.count(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: 3.1,
+                          children: [
+                            _pillBtn('Обычный', ctrl.eqPreset == 'normal', p, () => ctrl.applyEqPreset('normal')),
+                            _pillBtn('Мягкий бас', ctrl.eqPreset == 'bass', p, () => ctrl.applyEqPreset('bass')),
+                            _pillBtn('Чистый вокал', ctrl.eqPreset == 'vocal', p, () => ctrl.applyEqPreset('vocal')),
+                            _pillBtn('Ночной', ctrl.eqPreset == 'night', p, () => ctrl.applyEqPreset('night')),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Таймер сна (плавное затухание)', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                            Text(
+                              ctrl.sleepMode == 'off' ? 'Выкл' : (ctrl.sleepMode == 'track' ? 'Трек' : '${ctrl.sleepMode}м'),
+                              style: TextStyle(color: p.c2, fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(child: _pillBtn('Выкл', ctrl.sleepMode == 'off', p, () => ctrl.setSleepMode('off'))),
+                            const SizedBox(width: 6),
+                            Expanded(child: _pillBtn('15м', ctrl.sleepMode == '15', p, () => ctrl.setSleepMode('15'))),
+                            const SizedBox(width: 6),
+                            Expanded(child: _pillBtn('30м', ctrl.sleepMode == '30', p, () => ctrl.setSleepMode('30'))),
+                            const SizedBox(width: 6),
+                            Expanded(child: _pillBtn('60м', ctrl.sleepMode == '60', p, () => ctrl.setSleepMode('60'))),
+                            const SizedBox(width: 6),
+                            Expanded(child: _pillBtn('Трек', ctrl.sleepMode == 'track', p, () => ctrl.setSleepMode('track'))),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 4. Библиотека и обложки
+                  GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionHeader(Icons.image_outlined, 'Библиотека и обложки', 'Поиск HD-обложек через Deezer и iTunes', p),
+                        const SizedBox(height: 12),
+                        if (ctrl.coverRefreshStatus.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(ctrl.coverRefreshStatus, style: TextStyle(color: p.c2, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          ),
+                        _fullActionBtn('Обновить пустые HD-обложки', () => ctrl.batchRefreshCovers(onlyEmpty: true)),
+                        const SizedBox(height: 8),
+                        _fullActionBtn('Переподобрать все обложки', () => ctrl.batchRefreshCovers(onlyEmpty: false)),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 5. Аккаунт (Аватар, баннер, PIN, смена профиля)
+                  GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionHeader(Icons.lock_outline_rounded, 'Аккаунт', 'Аватар, баннер, PIN и смена профиля', p),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(child: _fullActionBtn('Загрузить аватар', () => ctrl.updateProfileImage(isBanner: false))),
+                            const SizedBox(width: 10),
+                            Expanded(child: _fullActionBtn('Обложка профиля', () => ctrl.updateProfileImage(isBanner: true))),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(child: _fullActionBtn('Сменить PIN-код', _showChangePinDialog)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TapScale(
+                                onTap: () {
+                                  Navigator.of(context).pop();
+                                  ctrl.logout();
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 13),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: cAlpha(p.c2, 0.22),
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(color: cAlpha(p.c2, 0.4)),
+                                  ),
+                                  child: const Text('Сменить профиль', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 6. Офлайн-кэш треков
+                  GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Офлайн-кэш треков', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
+                              const SizedBox(height: 3),
+                              Text('Сохранено: ${ctrl.cachedTrackIds.length} тр. · $mb МБ', style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () { ctrl.haptic(); ctrl.clearAudioCache(); },
+                          child: Text('Очистить', style: TextStyle(color: p.c2, fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 7. История обновлений
+                  TapScale(
+                    onTap: _showChangelog,
+                    child: GlassCard(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: cAlpha(p.c2, 0.2)),
+                            child: const Icon(Icons.history_rounded, color: Colors.white, size: 20),
+                          ),
+                          const SizedBox(width: 14),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('История обновлений', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
+                                Text('Elysion Native $elysionNativeVersion · «$elysionNativeVersionName»', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                            decoration: BoxDecoration(color: cAlpha(Colors.white, 0.1), borderRadius: BorderRadius.circular(14)),
+                            child: const Text(elysionNativeVersion, style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 22),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Elysion Native $elysionNativeVersion', style: TextStyle(color: Colors.white38, fontSize: 12)),
+                        Text('Разработано : Xensee Studio', style: TextStyle(color: Colors.white38, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFFDA4AF), side: BorderSide(color: cAlpha(const Color(0xFFF43F5E), 0.35)), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
-                onPressed: () { ctrl.logoutUser(); Navigator.of(context).pop(); },
-                child: const Text('Сменить профиль', style: TextStyle(fontWeight: FontWeight.w700)),
-              ),
-              const SizedBox(height: 20),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Elysion Native $elysionNativeVersion', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: cAlpha(Colors.white, 0.40))),
-                    Text('Разработано : Xensee Studio', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: cAlpha(Colors.white, 0.40))),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _sectionCard({required String title, required Widget child}) => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: kCardGlass, borderRadius: BorderRadius.circular(24), border: Border.all(color: kCardBorder)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _sectionHeader(IconData icon, String title, String sub, ElysionPalette p) => Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: cAlpha(p.c1, 0.25),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: cAlpha(Colors.white, 0.12)),
+            ),
+            child: Icon(icon, color: Colors.white, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+                Text(sub, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              ],
+            ),
+          ),
+        ],
+      );
+
+  Widget _bgCard(String title, String sub, bool active, ElysionPalette p, VoidCallback onTap) => TapScale(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: active ? cAlpha(p.c2, 0.22) : cAlpha(Colors.white, 0.05),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: active ? p.c2 : cAlpha(Colors.white, 0.09)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(title, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+            ],
+          ),
+        ),
+      );
+
+  Widget _toggleRow(String title, String sub, bool val, ElysionPalette p, ValueChanged<bool> onChanged) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
           children: [
-            Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
-            const SizedBox(height: 12),
-            child,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(sub, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Switch(
+              value: val,
+              activeColor: Colors.white,
+              activeTrackColor: p.c2,
+              inactiveThumbColor: Colors.white,
+              inactiveTrackColor: cAlpha(Colors.white, 0.16),
+              onChanged: (v) { widget.ctrl.haptic(); onChanged(v); },
+            ),
           ],
+        ),
+      );
+
+  Widget _pillBtn(String label, bool active, ElysionPalette p, VoidCallback onTap) => TapScale(
+        onTap: () { widget.ctrl.haptic(); onTap(); },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: active ? LinearGradient(colors: [p.c1, p.c2]) : null,
+            color: active ? null : cAlpha(Colors.white, 0.07),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: active ? Colors.transparent : cAlpha(Colors.white, 0.09)),
+          ),
+          child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
+        ),
+      );
+
+  Widget _fullActionBtn(String label, VoidCallback onTap) => TapScale(
+        onTap: () { widget.ctrl.haptic(); onTap(); },
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 13),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: cAlpha(Colors.white, 0.09),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: cAlpha(Colors.white, 0.1)),
+          ),
+          child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
         ),
       );
 }

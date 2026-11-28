@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -63,30 +64,105 @@ class ElysionApi {
   static Future<void> updateTrackLike(String trackId, String user, bool liked) =>
       updateTrackFields(trackId, {user == 'he' ? 'like_he' : 'like_she': liked});
 
+  static Future<void> deleteTrack(String trackId) async {
+    final uri = Uri.parse('$kSupabaseUrl/rest/v1/tracks?id=eq.$trackId');
+    await http.delete(uri, headers: _headers);
+  }
+
   static Future<void> updateProfileFields(String userId, Map<String, dynamic> fields) async {
     final uri = Uri.parse('$kSupabaseUrl/rest/v1/profiles?id=eq.$userId');
     await http.patch(uri, headers: _headers, body: jsonEncode(fields));
   }
 
-  // Exact port of Web v3.1 buildContrasting4Palette() using pure dart:ui
-  static Color _boostColor(Color c, Color accentFallback) {
+  static Future<ElysionPlaylist?> createPlaylist({
+    required String name,
+    required String description,
+    required String createdBy,
+    String? coverUrl,
+  }) async {
+    final uri = Uri.parse('$kSupabaseUrl/rest/v1/playlists');
+    final hdrs = {..._headers, 'Prefer': 'return=representation'};
+    final body = {
+      'name': name,
+      'description': description,
+      'created_by': createdBy,
+      if (coverUrl != null && coverUrl.isNotEmpty) 'cover_url': coverUrl,
+    };
+    final res = await http.post(uri, headers: hdrs, body: jsonEncode(body));
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      final list = jsonDecode(res.body) as List<dynamic>;
+      if (list.isNotEmpty) return ElysionPlaylist.fromJson(list.first as Map<String, dynamic>);
+    }
+    return null;
+  }
+
+  static Future<void> updatePlaylistCover(String playlistId, String coverUrl) async {
+    final uri = Uri.parse('$kSupabaseUrl/rest/v1/playlists?id=eq.$playlistId');
+    await http.patch(uri, headers: _headers, body: jsonEncode({'cover_url': coverUrl}));
+  }
+
+  static Future<void> addTracksToPlaylist(String playlistId, List<String> trackIds, int startPos) async {
+    if (trackIds.isEmpty) return;
+    final uri = Uri.parse('$kSupabaseUrl/rest/v1/playlist_tracks');
+    final rows = <Map<String, dynamic>>[];
+    for (int i = 0; i < trackIds.length; i++) {
+      rows.add({'playlist_id': playlistId, 'track_id': trackIds[i], 'position': startPos + i});
+    }
+    await http.post(uri, headers: _headers, body: jsonEncode(rows));
+  }
+
+  static Future<String?> searchHdCover(String artist, String title) async {
+    final cleanA = artist.split(RegExp(r',|&|feat\.?|ft\.?', caseSensitive: false)).first.trim();
+    final q = Uri.encodeQueryComponent('$cleanA $title');
+    // 1. Try Deezer first (cleanest HD album art)
+    try {
+      final res = await http.get(Uri.parse('https://api.deezer.com/search?q=$q&limit=1')).timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final j = jsonDecode(res.body) as Map<String, dynamic>;
+        final data = j['data'] as List<dynamic>?;
+        if (data != null && data.isNotEmpty) {
+          final alb = data.first['album'];
+          final url = (alb?['cover_xl'] ?? alb?['cover_big'] ?? '').toString();
+          if (url.startsWith('http')) return url;
+        }
+      }
+    } catch (_) {}
+    // 2. Fallback to iTunes
+    try {
+      final res = await http.get(Uri.parse('https://itunes.apple.com/search?term=$q&entity=song&limit=1')).timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final j = jsonDecode(res.body) as Map<String, dynamic>;
+        final results = j['results'] as List<dynamic>?;
+        if (results != null && results.isNotEmpty) {
+          final art = (results.first['artworkUrl100'] ?? '').toString();
+          if (art.startsWith('http')) return art.replaceAll('100x100bb', '600x600bb');
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // Calibrated weighted-average 4-color extraction (no single-pixel neon outliers!)
+  static Color _refineColor(Color c, Color accentFallback) {
     final hsl = HSLColor.fromColor(c);
     final fb = HSLColor.fromColor(accentFallback);
-    final useH = hsl.saturation < 0.08 ? fb.hue : hsl.hue;
-    final useS = (hsl.saturation * 1.45).clamp(0.42, 0.88);
-    final useL = hsl.lightness.clamp(0.24, 0.46);
+    // Keep neutral/warm greys refined instead of injecting unrelated neon
+    final bool lowSat = hsl.saturation < 0.11;
+    final double useH = lowSat ? fb.hue : hsl.hue;
+    final double useS = lowSat ? 0.34 : (hsl.saturation * 1.12).clamp(0.28, 0.72);
+    final double useL = hsl.lightness.clamp(0.20, 0.44);
     return HSLColor.fromAHSL(1.0, useH, useS, useL).toColor();
   }
 
   static List<Color> buildContrasting4(Color raw0, Color raw1, Color accentFallback) {
-    final b0 = HSLColor.fromColor(_boostColor(raw0, accentFallback));
-    final b1 = HSLColor.fromColor(_boostColor(raw1, accentFallback));
-    final c0 = HSLColor.fromAHSL(1.0, b0.hue, (b0.saturation * 1.12).clamp(0.0, 0.90), (b0.lightness * 1.12).clamp(0.32, 0.48)).toColor();
+    final b0 = HSLColor.fromColor(_refineColor(raw0, accentFallback));
+    final b1 = HSLColor.fromColor(_refineColor(raw1, accentFallback));
+    final c0 = HSLColor.fromAHSL(1.0, b0.hue, (b0.saturation * 1.05).clamp(0.26, 0.74), (b0.lightness * 1.06).clamp(0.26, 0.44)).toColor();
     final diff = (b1.hue - b0.hue).abs();
-    final hShift = (diff < 32 || diff > 328) ? (b0.hue + 50) % 360 : b1.hue;
-    final c1 = HSLColor.fromAHSL(1.0, hShift, max(0.50, b1.saturation).clamp(0.0, 0.88), b1.lightness.clamp(0.26, 0.44)).toColor();
-    final c2 = HSLColor.fromAHSL(1.0, (b0.hue - 36 + 360) % 360, (b0.saturation * 0.9).clamp(0.0, 0.75), 0.16).toColor();
-    final c3 = HSLColor.fromAHSL(1.0, (hShift + 28) % 360, (b0.saturation * 1.15).clamp(0.0, 0.92), 0.42).toColor();
+    final hShift = (diff < 24 || diff > 336) ? (b0.hue + 28) % 360 : b1.hue;
+    final c1 = HSLColor.fromAHSL(1.0, hShift, b1.saturation.clamp(0.24, 0.68), b1.lightness.clamp(0.22, 0.38)).toColor();
+    final c2 = HSLColor.fromAHSL(1.0, (b0.hue - 24 + 360) % 360, (b0.saturation * 0.85).clamp(0.18, 0.58), 0.14).toColor();
+    final c3 = HSLColor.fromAHSL(1.0, (hShift + 18) % 360, (b0.saturation * 1.05).clamp(0.28, 0.72), 0.36).toColor();
     return [c0, c1, c2, c3];
   }
 
@@ -94,34 +170,45 @@ class ElysionApi {
     if (url.isEmpty) return buildContrasting4(fallback1, fallback2, fallback1);
     if (_coverColorCache.containsKey(url)) return _coverColorCache[url]!;
     try {
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 6));
-      if (res.statusCode == 200) {
-        final codec = await ui.instantiateImageCodec(res.bodyBytes, targetWidth: 16, targetHeight: 16);
+      Uint8List? imgBytes;
+      if (url.startsWith('data:image')) {
+        final comma = url.indexOf(',');
+        if (comma > 0) imgBytes = base64Decode(url.substring(comma + 1));
+      } else {
+        final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) imgBytes = res.bodyBytes;
+      }
+      if (imgBytes != null) {
+        final codec = await ui.instantiateImageCodec(imgBytes, targetWidth: 20, targetHeight: 20);
         final frame = await codec.getNextFrame();
         final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
         frame.image.dispose();
         if (data != null) {
           final bytes = data.buffer.asUint8List();
-          Color pickBest(int y0, int y1) {
-            Color best = fallback1;
-            double bestScore = -1;
+          Color weightedZone(int y0, int y1) {
+            double wr = 0, wg = 0, wb = 0, wSum = 0;
             int sr = 0, sg = 0, sb = 0, n = 0;
             for (int y = y0; y < y1; y++) {
-              for (int x = 0; x < 16; x++) {
-                final i = (y * 16 + x) * 4;
+              for (int x = 0; x < 20; x++) {
+                final i = (y * 20 + x) * 4;
                 if (i + 2 >= bytes.length) continue;
                 final r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
                 sr += r; sg += g; sb += b; n++;
                 final mx = max(r, max(g, b)), mn = min(r, min(g, b));
                 final lum = 0.299 * r + 0.587 * g + 0.114 * b;
-                final score = (mx - mn) * (lum > 28 && lum < 235 ? 1.5 : 0.4);
-                if (score > bestScore) { bestScore = score; best = Color.fromARGB(255, r, g, b); }
+                if (lum < 22 || lum > 238) continue;
+                final sat = mx > 0 ? (mx - mn) / mx : 0.0;
+                // Gentle weight so tiny 2-pixel artifacts (like license plate flags) cannot hijack the whole palette
+                final w = 0.35 + sat * 1.15;
+                wr += r * w; wg += g * w; wb += b * w; wSum += w;
               }
             }
-            if (bestScore > 22) return best;
+            if (wSum > 4.0) {
+              return Color.fromARGB(255, (wr / wSum).round().clamp(0, 255), (wg / wSum).round().clamp(0, 255), (wb / wSum).round().clamp(0, 255));
+            }
             return n > 0 ? Color.fromARGB(255, sr ~/ n, sg ~/ n, sb ~/ n) : fallback1;
           }
-          final cols = buildContrasting4(pickBest(0, 8), pickBest(8, 16), fallback1);
+          final cols = buildContrasting4(weightedZone(0, 10), weightedZone(10, 20), fallback1);
           _coverColorCache[url] = cols;
           return cols;
         }

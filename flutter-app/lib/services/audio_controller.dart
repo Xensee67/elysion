@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,28 +14,29 @@ import '../models/models.dart';
 import '../theme/elysion_theme.dart';
 import 'api_service.dart';
 import 'live_jam_service.dart';
+import 'native_bridge.dart';
 
-class ElysionAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
-  final AudioPlayer player = AudioPlayer();
-  VoidCallback? onNextRequested;
-  VoidCallback? onPrevRequested;
+class ElysionAudioHandler extends BaseAudioHandler with SeekHandler {
+  final AudioPlayer player;
+  VoidCallback? onNext;
+  VoidCallback? onPrev;
 
-  ElysionAudioHandler() {
-    player.playbackEventStream.listen(_broadcastState);
-    player.processingStateStream.listen((st) {
-      if (st == ProcessingState.completed) onNextRequested?.call();
-    });
+  ElysionAudioHandler(this.player) {
+    player.playbackEventStream.map(_transformEvent).pipe(playbackState);
   }
 
-  void _broadcastState(PlaybackEvent event) {
-    final playing = player.playing;
-    playbackState.add(playbackState.value.copyWith(
+  PlaybackState _transformEvent(PlaybackEvent event) {
+    return PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
-        if (playing) MediaControl.pause else MediaControl.play,
+        if (player.playing) MediaControl.pause else MediaControl.play,
         MediaControl.skipToNext,
       ],
-      systemActions: const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward},
+      systemActions: const {
+        MediaAction.seek,
+        MediaAction.seekForward,
+        MediaAction.seekBackward,
+      },
       androidCompactActionIndices: const [0, 1, 2],
       processingState: const {
         ProcessingState.idle: AudioProcessingState.idle,
@@ -43,199 +45,400 @@ class ElysionAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandle
         ProcessingState.ready: AudioProcessingState.ready,
         ProcessingState.completed: AudioProcessingState.completed,
       }[player.processingState]!,
-      playing: playing,
+      playing: player.playing,
       updatePosition: player.position,
       bufferedPosition: player.bufferedPosition,
       speed: player.speed,
-    ));
+      queueIndex: event.currentIndex,
+    );
   }
 
-  Future<void> loadTrackSource(Track tr, {String? localFilePath}) async {
+  void setCurrentMediaItem(Track t) {
+    final cUrl = t.coverUrl;
+    final art = (cUrl.startsWith('http://') || cUrl.startsWith('https://')) ? Uri.tryParse(cUrl) : null;
     mediaItem.add(MediaItem(
-      id: tr.id,
-      title: tr.title,
-      artist: tr.artist,
-      duration: tr.duration > 0 ? Duration(seconds: tr.duration) : null,
-      artUri: tr.coverUrl.isNotEmpty ? Uri.tryParse(tr.coverUrl) : null,
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: 'Elysion',
+      duration: t.duration > 0 ? Duration(seconds: t.duration) : player.duration,
+      artUri: art,
     ));
-    if (localFilePath != null && File(localFilePath).existsSync()) {
-      await player.setFilePath(localFilePath);
-    } else {
-      await player.setUrl(tr.streamUrl);
-    }
-    await player.play();
   }
 
-  @override
-  Future<void> play() => player.play();
-  @override
-  Future<void> pause() => player.pause();
-  @override
-  Future<void> seek(Duration position) => player.seek(position);
-  @override
-  Future<void> skipToNext() async => onNextRequested?.call();
-  @override
-  Future<void> skipToPrevious() async => onPrevRequested?.call();
+  @override Future<void> play() => player.play();
+  @override Future<void> pause() => player.pause();
+  @override Future<void> seek(Duration position) => player.seek(position);
+  @override Future<void> skipToNext() async => onNext?.call();
+  @override Future<void> skipToPrevious() async => onPrev?.call();
 }
 
-class ElysionAppController extends ChangeNotifier {
-  final ElysionAudioHandler audioHandler;
+class ElysionController extends ChangeNotifier {
+  final AndroidEqualizer _equalizer = AndroidEqualizer();
+  late final AudioPlayer player;
+  late final ElysionAudioHandler audioHandler;
   final LiveJamService jam = LiveJamService();
-  AudioPlayer get player => audioHandler.player;
 
-  String? activeUser;
-  String paletteId = 'violet-rose';
-  String playerBgStyle = 'mesh'; // 'mesh' | 'silk' | 'bloom' | 'static'
-  String waveAnimStyle = 'silk'; // 'silk' | 'aurora' | 'pulsar'
-  String waveBalance = '50-50'; // '50-50' | 'matches' | 'he' | 'she'
-  String waveChar = 'all'; // 'all' | 'fav' | 'forgotten' | 'discover'
-  String waveVibe = 'any'; // 'any' | 'night' | 'energy' | 'calm'
+  bool loading = true;
+  String? errorMsg;
 
-  bool shuffle = false;
-  bool repeatOne = false;
-  double playbackSpeed = 1.0;
-  int sleepMinutes = 0;
-  DateTime? sleepEndTime;
-  Timer? _sleepTimer;
+  String? currentUser; // 'he' | 'she'
+  String pinCode = '1234';
+  bool pinVerified = false;
 
-  bool isLoading = false;
-  bool jamActive = false;
-  bool _suppressJam = false;
-  final List<JamMessage> jamChat = [];
-  String? lastJamReaction;
+  String paletteId = kDefaultPaletteId;
+  String playerBgMode = 'silk'; // 'mesh' | 'silk' | 'bloom' | 'static'
+  String waveBgStyle = 'silk'; // 'silk' | 'aurora' | 'pulsar'
+  String waveScenario = 'couple'; // 'couple' | 'drive' | 'partner' | 'forgotten'
+  String waveBalance = '50-50'; // '50-50' | 'mine' | 'partner'
+  String? waveSeedTrackId;
+  String? waveSeedTitle;
 
-  List<Track> tracks = [];
+  // Settings (1:1 with Web v3.2 + Native)
+  bool swipeCoverEnabled = true;
+  bool autoOpenLyrics = false;
+  bool disableHaptics = false;
+  bool keepScreenOn = false;
+  bool parallaxEnabled = true;
+  String eqPreset = 'normal'; // 'normal' | 'bass' | 'vocal' | 'night'
+  String sleepMode = 'off'; // 'off' | '15' | '30' | '60' | 'track'
+
+  List<Track> allTracks = [];
   List<ElysionPlaylist> playlists = [];
-  Map<String, List<String>> playlistMap = {};
+  Map<String, List<String>> playlistTrackIds = {};
   Map<String, UserProfile> profiles = {};
-  Map<String, Map<String, int>> trackStats = {}; // id -> {plays, skips, lastAt}
-  final Map<String, double> _waveArtistBias = {};
-  final Map<String, double> _waveMoodBias = {};
-  String? _completedLoggedFor;
-
-  List<String> recentSearches = [];
-  final Map<String, LyricsData> lyricsCache = {};
-  List<Color> coverColors4 = const [Color(0xFFA43E76), Color(0xFF622C98), Color(0xFF2C347E), Color(0xFFC64E86)];
-  int cachedTracksCount = 0;
 
   List<Track> queue = [];
   int currentIndex = -1;
-  String playContextLabel = 'Вся коллекция';
+  String queueSource = 'Вся коллекция';
+  bool shuffle = false;
+  int repeatMode = 0; // 0 off, 1 all, 2 one
+  double playbackSpeed = 1.0;
 
-  Track? get currentTrack => (currentIndex >= 0 && currentIndex < queue.length) ? queue[currentIndex] : null;
+  // Play history & repeat counters
+  final List<String> playHistoryIds = [];
+  final Map<String, int> playCounts = {};
+  TrackSortMode sortMode = TrackSortMode.defaultOrder;
+
+  // Live 4-color cover palette
+  List<Color> coverColors4 = const [
+    Color(0xFFC24A34),
+    Color(0xFF9C2944),
+    Color(0xFF28121B),
+    Color(0xFFD66048),
+  ];
+
+  // Offline Cache
+  Directory? _cacheDir;
+  final Set<String> cachedTrackIds = {};
+  int cacheSizeBytes = 0;
+
+  // Sleep Timer
+  Timer? _sleepTimer;
+  Timer? _fadeTimer;
+  DateTime? sleepEndTime;
+
+  // HD Cover batch refresh status
+  bool refreshingCovers = false;
+  String coverRefreshStatus = '';
+
+  // Wave 4.0 Session Skip Adaptation
+  final Set<String> _recentPlayedIds = {};
+  final Map<String, int> _sessionArtistPenalty = {};
+  DateTime? _trackStartedAt;
+
+  // Live Jam 2.0 state
+  bool jamConnected = false;
+  bool partnerOnline = false;
+  String? partnerTrackTitle;
+  String? partnerTrackArtist;
+  String? partnerTrackId;
+  final List<JamMessage> jamMessages = [];
+  final List<FloatingReaction> floatingReactions = [];
+  int _reactionSeq = 0;
+  bool _applyingRemoteJam = false;
+
+  // Lyrics cache
+  final Map<String, LyricsData> _lyricsCache = {};
+  LyricsData? currentLyrics;
+  bool lyricsLoading = false;
+
+  // Recent searches
+  List<String> recentSearches = [];
+
+  // Navigation trigger from native shortcuts / widgets
+  void Function(int tabIndex)? onRequestTab;
+  void Function()? onRequestOpenLikes;
+
   ElysionPalette get palette => paletteById(paletteId);
-  String get partnerId => activeUser == 'he' ? 'she' : 'he';
+  Track? get currentTrack => (currentIndex >= 0 && currentIndex < queue.length) ? queue[currentIndex] : null;
+  UserProfile? get myProfile => profiles[currentUser ?? 'he'];
+  UserProfile? get partnerProfile => profiles[(currentUser ?? 'he') == 'he' ? 'she' : 'he'];
+  String get partnerName => (currentUser ?? 'he') == 'he' ? 'Маша' : 'Рома';
 
-  ElysionAppController(this.audioHandler) {
-    audioHandler.onNextRequested = () => nextTrack();
-    audioHandler.onPrevRequested = () => prevTrack(forcePrev: false);
-    player.playingStream.listen((_) => notifyListeners());
-    player.positionStream.listen((pos) {
-      final tr = currentTrack;
-      final dur = player.duration;
-      if (tr != null && _completedLoggedFor != tr.id && (pos.inSeconds >= 35 || (dur != null && dur.inSeconds > 10 && pos.inSeconds / dur.inSeconds >= 0.75))) {
-        _completedLoggedFor = tr.id;
-        _recordWaveFeedback(tr, 'complete');
-      }
-    });
-    jam.onStatusChanged = (ok) {
-      jamActive = ok;
-      notifyListeners();
-    };
-    jam.onEvent = _handleJamEvent;
+  List<Track> get likedTracks => allTracks.where((t) => t.isLikedBy(currentUser ?? 'he')).toList();
+  List<Track> get partnerLikedTracks => allTracks.where((t) => t.isLikedBy((currentUser ?? 'he') == 'he' ? 'she' : 'he')).toList();
+  List<Track> get matchedTracks => allTracks.where((t) => t.isMatch).toList();
+  List<Track> get partnerDiscoveryTracks {
+    final me = currentUser ?? 'he';
+    final partner = me == 'he' ? 'she' : 'he';
+    return allTracks.where((t) => t.isLikedBy(partner) && !t.isLikedBy(me)).toList();
+  }
+
+  List<Track> get onRepeatTracks {
+    if (playCounts.isEmpty) {
+      return allTracks.where((t) => t.isLikedBy(currentUser ?? 'he')).take(20).toList();
+    }
+    final byId = {for (final t in allTracks) t.id: t};
+    final sorted = playCounts.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final res = sorted.map((e) => byId[e.key]).whereType<Track>().take(25).toList();
+    return res.isNotEmpty ? res : likedTracks.take(20).toList();
+  }
+
+  List<Track> get forgottenTracks {
+    final recent = playHistoryIds.take(30).toSet();
+    final cand = allTracks.where((t) => !recent.contains(t.id)).toList();
+    return (cand.isNotEmpty ? cand : allTracks).reversed.take(40).toList();
+  }
+
+  List<Track> get historyTracks {
+    final byId = {for (final t in allTracks) t.id: t};
+    return playHistoryIds.map((id) => byId[id]).whereType<Track>().toList();
+  }
+
+  List<Track> get sortedAllTracks {
+    final list = List<Track>.from(allTracks);
+    switch (sortMode) {
+      case TrackSortMode.defaultOrder:
+        return list;
+      case TrackSortMode.newest:
+        return list;
+      case TrackSortMode.title:
+        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        return list;
+      case TrackSortMode.artist:
+        list.sort((a, b) => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()));
+        return list;
+      case TrackSortMode.likedFirst:
+        final u = currentUser ?? 'he';
+        list.sort((a, b) => (b.isLikedBy(u) ? 1 : 0).compareTo(a.isLikedBy(u) ? 1 : 0));
+        return list;
+    }
+  }
+
+  void haptic({bool heavy = false}) {
+    if (disableHaptics) return;
+    if (heavy) {
+      HapticFeedback.mediumImpact();
+    } else {
+      HapticFeedback.lightImpact();
+    }
   }
 
   Future<void> init() async {
+    player = AudioPlayer(
+      audioPipeline: AudioPipeline(androidAudioEffects: [_equalizer]),
+    );
+
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
+
+    audioHandler = await AudioService.init(
+      builder: () => ElysionAudioHandler(player),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.elysion.native.channel.audio',
+        androidNotificationChannelName: 'Elysion',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: true,
+      ),
+    );
+    audioHandler.onNext = () => nextTrack(manualSkip: true);
+    audioHandler.onPrev = prevTrack;
+
     final prefs = await SharedPreferences.getInstance();
-    activeUser = prefs.getString('elysion_active_user');
-    paletteId = prefs.getString('elysion_palette') ?? 'violet-rose';
-    playerBgStyle = prefs.getString('elysion_player_bg') ?? 'mesh';
-    waveAnimStyle = prefs.getString('elysion_wave_anim') ?? 'silk';
-    waveBalance = prefs.getString('elysion_wave_balance') ?? '50-50';
-    recentSearches = prefs.getStringList('elysion_recent_searches') ?? [];
-    final rawStats = prefs.getString('elysion_v11_track_stats');
-    if (rawStats != null) {
+    currentUser = prefs.getString('elysion_user');
+    pinCode = prefs.getString('elysion_pin') ?? '1234';
+    pinVerified = prefs.getBool('elysion_pin_ok') ?? false;
+    paletteId = prefs.getString('elysion_palette') ?? kDefaultPaletteId;
+    playerBgMode = prefs.getString('elysion_player_bg') ?? 'silk';
+    waveBgStyle = prefs.getString('elysion_wave_bg') ?? 'silk';
+    swipeCoverEnabled = prefs.getBool('elysion_swipe_cover') ?? true;
+    autoOpenLyrics = prefs.getBool('elysion_auto_lyrics') ?? false;
+    disableHaptics = prefs.getBool('elysion_no_haptics') ?? false;
+    keepScreenOn = prefs.getBool('elysion_keep_screen') ?? false;
+    parallaxEnabled = prefs.getBool('elysion_parallax') ?? true;
+    eqPreset = prefs.getString('elysion_eq') ?? 'normal';
+    recentSearches = prefs.getStringList('elysion_recent_search') ?? [];
+    final savedHist = prefs.getStringList('elysion_history') ?? [];
+    playHistoryIds.addAll(savedHist);
+    final rawCounts = prefs.getString('elysion_play_counts');
+    if (rawCounts != null) {
       try {
-        final d = jsonDecode(rawStats) as Map<String, dynamic>;
-        d.forEach((k, v) {
-          if (v is Map) {
-            trackStats[k] = {
-              'plays': (v['plays'] is num) ? (v['plays'] as num).toInt() : 0,
-              'skips': (v['skips'] is num) ? (v['skips'] as num).toInt() : 0,
-              'lastAt': (v['lastAt'] is num) ? (v['lastAt'] as num).toInt() : 0,
-            };
-          }
-        });
+        final decoded = jsonDecode(rawCounts) as Map<String, dynamic>;
+        decoded.forEach((k, v) { if (v is num) playCounts[k] = v.toInt(); });
       } catch (_) {}
     }
+
     coverColors4 = ElysionApi.buildContrasting4(palette.c1, palette.c2, palette.c1);
-    await _refreshCacheCount();
-    notifyListeners();
-    await refreshCloud();
-  }
+    await _initCacheDir();
 
-  Future<Directory> _audioCacheDir() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final sub = Directory('${dir.path}/elysion_audio_cache');
-    if (!sub.existsSync()) sub.createSync(recursive: true);
-    return sub;
-  }
+    player.playerStateStream.listen((st) {
+      if (st.processingState == ProcessingState.completed) {
+        if (sleepMode == 'track') {
+          sleepMode = 'off';
+          player.pause();
+          notifyListeners();
+          return;
+        }
+        nextTrack(manualSkip: false);
+      }
+      _syncWidget();
+      notifyListeners();
+    });
 
-  Future<void> _refreshCacheCount() async {
-    try {
-      final d = await _audioCacheDir();
-      cachedTracksCount = d.listSync().whereType<File>().length;
-    } catch (_) {
-      cachedTracksCount = 0;
+    jam.onStatusChanged = (ok) {
+      jamConnected = ok;
+      if (ok && currentTrack != null) {
+        _broadcastJamState();
+      }
+      notifyListeners();
+    };
+    jam.onEvent = _handleJamEvent;
+
+    NativeBridge.listenNativeActions(_handleNativeAction);
+
+    await refreshLibrary();
+    await applyEqPreset(eqPreset, persist: false);
+
+    final initAct = await NativeBridge.getInitialAction();
+    if (initAct != null) {
+      _handleNativeAction(initAct);
     }
   }
 
-  Future<void> clearAudioCache() async {
-    try {
-      final d = await _audioCacheDir();
-      for (final f in d.listSync().whereType<File>()) {
-        await f.delete();
+  void _handleNativeAction(String act) {
+    if (act == 'toggle') {
+      togglePlay();
+    } else if (act == 'next') {
+      nextTrack(manualSkip: true);
+    } else if (act == 'wave') {
+      onRequestTab?.call(2);
+      if (currentTrack == null || !player.playing) {
+        startWave(scenario: waveScenario);
       }
-      cachedTracksCount = 0;
-      notifyListeners();
+    } else if (act == 'likes') {
+      onRequestTab?.call(0);
+      onRequestOpenLikes?.call();
+    } else if (act == 'jam') {
+      onRequestTab?.call(3);
+    }
+  }
+
+  void _syncWidget() {
+    final t = currentTrack;
+    NativeBridge.updateWidget(
+      title: t?.title ?? 'Elysion',
+      artist: t?.artist ?? 'Твоя коллекция',
+      isPlaying: player.playing,
+    );
+  }
+
+  Future<void> _initCacheDir() async {
+    try {
+      final base = await getApplicationDocumentsDirectory();
+      _cacheDir = Directory('${base.path}/elysion_audio_cache');
+      if (!await _cacheDir!.exists()) await _cacheDir!.create(recursive: true);
+      await _scanCache();
     } catch (_) {}
   }
 
-  void _cacheTrackInBackground(Track tr) async {
+  Future<void> _scanCache() async {
+    cachedTrackIds.clear();
+    int total = 0;
+    if (_cacheDir != null && await _cacheDir!.exists()) {
+      await for (final f in _cacheDir!.list()) {
+        if (f is File && f.path.endsWith('.mp3')) {
+          final id = f.uri.pathSegments.last.replaceAll('.mp3', '');
+          cachedTrackIds.add(id);
+          total += await f.length();
+        }
+      }
+    }
+    cacheSizeBytes = total;
+    notifyListeners();
+  }
+
+  Future<void> clearAudioCache() async {
+    if (_cacheDir != null && await _cacheDir!.exists()) {
+      await for (final f in _cacheDir!.list()) {
+        try { await f.delete(); } catch (_) {}
+      }
+    }
+    await _scanCache();
+  }
+
+  Future<void> cacheTrackOffline(Track t) async {
+    if (_cacheDir == null || cachedTrackIds.contains(t.id)) return;
     try {
-      final d = await _audioCacheDir();
-      final f = File('${d.path}/${tr.id}.mp3');
-      if (f.existsSync()) return;
-      final res = await http.get(Uri.parse(tr.streamUrl)).timeout(const Duration(seconds: 40));
-      if (res.statusCode == 200 && res.bodyBytes.length > 32768) {
-        await f.writeAsBytes(res.bodyBytes);
-        await _refreshCacheCount();
+      final file = File('${_cacheDir!.path}/${t.id}.mp3');
+      if (await file.exists()) { cachedTrackIds.add(t.id); notifyListeners(); return; }
+      final res = await http.get(Uri.parse(t.streamUrl)).timeout(const Duration(seconds: 25));
+      if (res.statusCode == 200 && res.bodyBytes.length > 8192) {
+        await file.writeAsBytes(res.bodyBytes);
+        cachedTrackIds.add(t.id);
+        cacheSizeBytes += res.bodyBytes.length;
         notifyListeners();
       }
     } catch (_) {}
   }
 
-  Future<void> _updateCoverColors(Track tr) async {
-    final cols = await ElysionApi.extractCover4Colors(tr.coverUrl, palette.c1, palette.c2);
-    if (currentTrack?.id == tr.id) {
-      coverColors4 = cols;
-      notifyListeners();
+  Future<void> refreshLibrary() async {
+    loading = true;
+    errorMsg = null;
+    notifyListeners();
+    try {
+      final res = await Future.wait([
+        ElysionApi.fetchTracks(),
+        ElysionApi.fetchPlaylists(),
+        ElysionApi.fetchPlaylistTracks(),
+        ElysionApi.fetchProfiles(),
+      ]);
+      allTracks = res[0] as List<Track>;
+      playlists = res[1] as List<ElysionPlaylist>;
+      playlistTrackIds = res[2] as Map<String, List<String>>;
+      profiles = res[3] as Map<String, UserProfile>;
+      if (queue.isEmpty && allTracks.isNotEmpty) {
+        queue = List.from(allTracks);
+      }
+    } catch (e) {
+      errorMsg = 'Не удалось загрузить библиотеку: $e';
     }
-  }
-
-  Future<void> selectUser(String userId) async {
-    activeUser = userId;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('elysion_active_user', userId);
+    loading = false;
     notifyListeners();
   }
 
-  Future<void> logoutUser() async {
-    activeUser = null;
+  Future<void> completeLogin(String user) async {
+    currentUser = user;
+    pinVerified = true;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('elysion_active_user');
+    await prefs.setString('elysion_user', user);
+    await prefs.setBool('elysion_pin_ok', true);
+    notifyListeners();
+  }
+
+  Future<void> setPinCode(String newPin) async {
+    pinCode = newPin;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('elysion_pin', newPin);
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    currentUser = null;
+    pinVerified = false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('elysion_user');
+    await prefs.setBool('elysion_pin_ok', false);
     notifyListeners();
   }
 
@@ -243,40 +446,277 @@ class ElysionAppController extends ChangeNotifier {
     paletteId = id;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('elysion_palette', id);
-    if (currentTrack == null) coverColors4 = ElysionApi.buildContrasting4(palette.c1, palette.c2, palette.c1);
+    if (currentTrack == null) {
+      coverColors4 = ElysionApi.buildContrasting4(palette.c1, palette.c2, palette.c1);
+    }
     notifyListeners();
   }
 
-  Future<void> setPlayerBgStyle(String style) async {
-    playerBgStyle = style;
+  Future<void> setPlayerBgMode(String mode) async {
+    playerBgMode = mode;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('elysion_player_bg', style);
+    await prefs.setString('elysion_player_bg', mode);
     notifyListeners();
   }
 
-  Future<void> setWaveAnimStyle(String style) async {
-    waveAnimStyle = style;
+  Future<void> setWaveBgStyle(String style) async {
+    waveBgStyle = style;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('elysion_wave_anim', style);
+    await prefs.setString('elysion_wave_bg', style);
     notifyListeners();
   }
 
-  Future<void> setSpeed(double spd) async {
-    playbackSpeed = spd;
-    await player.setSpeed(spd);
+  Future<void> setBoolSetting(String key, bool val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(key, val);
+    switch (key) {
+      case 'elysion_swipe_cover': swipeCoverEnabled = val; break;
+      case 'elysion_auto_lyrics': autoOpenLyrics = val; break;
+      case 'elysion_no_haptics': disableHaptics = val; break;
+      case 'elysion_keep_screen': keepScreenOn = val; break;
+      case 'elysion_parallax': parallaxEnabled = val; break;
+    }
     notifyListeners();
   }
 
-  void setSleepTimer(int mins) {
-    _sleepTimer?.cancel();
-    sleepMinutes = mins;
-    if (mins <= 0) {
-      sleepEndTime = null;
+  Future<void> applyEqPreset(String preset, {bool persist = true}) async {
+    eqPreset = preset;
+    if (persist) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('elysion_eq', preset);
+    }
+    try {
+      final params = await _equalizer.parameters;
+      final bands = params.bands;
+      if (bands.isNotEmpty) {
+        final mn = params.minDecibels;
+        final mx = params.maxDecibels;
+        double clampDb(double v) => v.clamp(mn, mx);
+        await _equalizer.setEnabled(preset != 'normal');
+        for (int i = 0; i < bands.length; i++) {
+          final frac = bands.length > 1 ? i / (bands.length - 1) : 0.5;
+          double gain = 0.0;
+          if (preset == 'bass') {
+            gain = frac < 0.35 ? 4.5 : (frac < 0.6 ? 1.2 : 0.0);
+          } else if (preset == 'vocal') {
+            gain = (frac >= 0.3 && frac <= 0.75) ? 3.5 : -1.0;
+          } else if (preset == 'night') {
+            gain = frac < 0.3 ? -2.0 : (frac > 0.7 ? -2.5 : 1.5);
+          }
+          await bands[i].setGain(clampDb(gain));
+        }
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  void setSortMode(TrackSortMode mode) {
+    sortMode = mode;
+    notifyListeners();
+  }
+
+  void addRecentSearch(String q) async {
+    final trimmed = q.trim();
+    if (trimmed.isEmpty) return;
+    recentSearches.remove(trimmed);
+    recentSearches.insert(0, trimmed);
+    if (recentSearches.length > 8) recentSearches = recentSearches.take(8).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('elysion_recent_search', recentSearches);
+    notifyListeners();
+  }
+
+  void clearRecentSearches() async {
+    recentSearches.clear();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('elysion_recent_search');
+    notifyListeners();
+  }
+
+  List<Track> tracksForPlaylist(ElysionPlaylist p) {
+    final ids = playlistTrackIds[p.id] ?? [];
+    final byId = {for (final t in allTracks) t.id: t};
+    return ids.map((id) => byId[id]).whereType<Track>().toList();
+  }
+
+  List<ArtistSummary> get topArtists {
+    final counts = <String, int>{};
+    final covers = <String, String>{};
+    for (final t in allTracks) {
+      for (final a in t.artistsList) {
+        counts[a] = (counts[a] ?? 0) + 1;
+        if (!covers.containsKey(a) && t.coverUrl.isNotEmpty) covers[a] = t.coverUrl;
+      }
+    }
+    final secMap = myProfile?.artistSec ?? {};
+    final list = counts.entries
+        .map((e) => ArtistSummary(
+              name: e.key,
+              trackCount: e.value,
+              listenSec: secMap[e.key] ?? 0,
+              coverUrl: covers[e.key] ?? '',
+            ))
+        .toList();
+    list.sort((a, b) {
+      final c = b.listenSec.compareTo(a.listenSec);
+      return c != 0 ? c : b.trackCount.compareTo(a.trackCount);
+    });
+    return list;
+  }
+
+  Future<void> playFromList(List<Track> list, int index, {String source = 'Коллекция', bool broadcastJam = true}) async {
+    if (list.isEmpty || index < 0 || index >= list.length) return;
+    queue = List.from(list);
+    currentIndex = index;
+    queueSource = source;
+    await _loadAndPlayCurrent(broadcastJam: broadcastJam);
+  }
+
+  Future<void> _loadAndPlayCurrent({bool broadcastJam = true}) async {
+    final t = currentTrack;
+    if (t == null) return;
+    _trackStartedAt = DateTime.now();
+    _recentPlayedIds.add(t.id);
+    if (_recentPlayedIds.length > 25) _recentPlayedIds.remove(_recentPlayedIds.first);
+
+    // Record history & repeat count
+    playHistoryIds.remove(t.id);
+    playHistoryIds.insert(0, t.id);
+    if (playHistoryIds.length > 60) playHistoryIds.removeRange(60, playHistoryIds.length);
+    playCounts[t.id] = (playCounts[t.id] ?? 0) + 1;
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setStringList('elysion_history', playHistoryIds);
+      prefs.setString('elysion_play_counts', jsonEncode(playCounts));
+    });
+
+    currentLyrics = _lyricsCache[t.id];
+    audioHandler.setCurrentMediaItem(t);
+    _syncWidget();
+    notifyListeners();
+
+    // Extract calibrated 4-color cover palette asynchronously
+    ElysionApi.extractCover4Colors(t.coverUrl, palette.c1, palette.c2).then((cols) {
+      if (currentTrack?.id == t.id) {
+        coverColors4 = cols;
+        notifyListeners();
+      }
+    });
+
+    try {
+      await player.setVolume(1.0);
+      final cachedFile = _cacheDir != null ? File('${_cacheDir!.path}/${t.id}.mp3') : null;
+      if (cachedFile != null && await cachedFile.exists()) {
+        await player.setFilePath(cachedFile.path);
+      } else {
+        await player.setUrl(t.streamUrl);
+        cacheTrackOffline(t);
+      }
+      await player.setSpeed(playbackSpeed);
+      await player.play();
+      _syncWidget();
+      if (broadcastJam && jamConnected && !_applyingRemoteJam) {
+        _broadcastJamState();
+      }
+    } catch (e) {
+      debugPrint('Audio load error: $e');
+    }
+    notifyListeners();
+  }
+
+  Future<void> togglePlay() async {
+    haptic();
+    if (currentTrack == null && allTracks.isNotEmpty) {
+      await playFromList(allTracks, 0, source: 'Вся коллекция');
+      return;
+    }
+    if (player.playing) {
+      await player.pause();
     } else {
+      await player.play();
+    }
+    _syncWidget();
+    if (jamConnected && !_applyingRemoteJam) _broadcastJamState();
+    notifyListeners();
+  }
+
+  Future<void> nextTrack({bool manualSkip = false}) async {
+    if (queue.isEmpty) return;
+    if (manualSkip && currentTrack != null && _trackStartedAt != null) {
+      final elapsed = DateTime.now().difference(_trackStartedAt!).inSeconds;
+      if (elapsed < 12) {
+        for (final a in currentTrack!.artistsList) {
+          _sessionArtistPenalty[a] = (_sessionArtistPenalty[a] ?? 0) + 1;
+        }
+        _adaptWaveTailPreservingNext();
+      }
+    }
+    if (repeatMode == 2 && !manualSkip) {
+      await player.seek(Duration.zero);
+      await player.play();
+      return;
+    }
+    if (shuffle && queue.length > 1) {
+      currentIndex = Random().nextInt(queue.length);
+    } else if (currentIndex + 1 < queue.length) {
+      currentIndex++;
+    } else if (repeatMode == 1) {
+      currentIndex = 0;
+    } else {
+      return;
+    }
+    await _loadAndPlayCurrent();
+  }
+
+  Future<void> prevTrack() async {
+    if (queue.isEmpty) return;
+    if (player.position.inSeconds > 3) {
+      await player.seek(Duration.zero);
+      return;
+    }
+    if (currentIndex > 0) {
+      currentIndex--;
+    } else {
+      currentIndex = queue.length - 1;
+    }
+    await _loadAndPlayCurrent();
+  }
+
+  Future<void> seek(Duration d) async {
+    await player.seek(d);
+    if (jamConnected && !_applyingRemoteJam) _broadcastJamState();
+  }
+
+  void toggleShuffle() { haptic(); shuffle = !shuffle; notifyListeners(); }
+  void cycleRepeat() { haptic(); repeatMode = (repeatMode + 1) % 3; notifyListeners(); }
+
+  Future<void> setSpeed(double s) async {
+    playbackSpeed = s;
+    await player.setSpeed(s);
+    notifyListeners();
+  }
+
+  void setSleepMode(String mode) {
+    _sleepTimer?.cancel();
+    _fadeTimer?.cancel();
+    sleepMode = mode;
+    sleepEndTime = null;
+    player.setVolume(1.0);
+    if (mode == '15' || mode == '30' || mode == '60') {
+      final mins = int.parse(mode);
       sleepEndTime = DateTime.now().add(Duration(minutes: mins));
-      _sleepTimer = Timer(Duration(minutes: mins), () async {
-        await audioHandler.pause();
-        sleepMinutes = 0;
+      final fadeStart = Duration(seconds: mins * 60 - 10);
+      _fadeTimer = Timer(fadeStart, () {
+        double v = 1.0;
+        Timer.periodic(const Duration(seconds: 1), (t) {
+          v = (v - 0.1).clamp(0.0, 1.0);
+          player.setVolume(v);
+          if (v <= 0.01) t.cancel();
+        });
+      });
+      _sleepTimer = Timer(Duration(minutes: mins), () {
+        player.pause();
+        player.setVolume(1.0);
+        sleepMode = 'off';
         sleepEndTime = null;
         notifyListeners();
       });
@@ -284,398 +724,317 @@ class ElysionAppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> addRecentSearch(String term) async {
-    final clean = term.trim();
-    if (clean.length < 2) return;
-    recentSearches.removeWhere((e) => e.toLowerCase() == clean.toLowerCase());
-    recentSearches.insert(0, clean);
-    if (recentSearches.length > 10) recentSearches = recentSearches.sublist(0, 10);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('elysion_recent_searches', recentSearches);
+  Future<void> toggleLike(Track t) async {
+    haptic();
+    final u = currentUser ?? 'he';
+    final nextVal = !t.isLikedBy(u);
+    if (u == 'he') { t.likedHe = nextVal; } else { t.likedShe = nextVal; }
     notifyListeners();
+    try { await ElysionApi.updateTrackLike(t.id, u, nextVal); } catch (_) {}
   }
 
-  Future<void> clearRecentSearches() async {
-    recentSearches.clear();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('elysion_recent_searches');
+  Future<void> pinTrack(Track t) async {
+    final u = currentUser ?? 'he';
+    profiles[u]?.pinnedTrackId = t.id;
     notifyListeners();
+    try { await ElysionApi.updateProfileFields(u, {'pinned_track_id': t.id}); } catch (_) {}
   }
 
-  Future<void> refreshCloud() async {
-    isLoading = true;
+  Future<void> updateStatus(String text) async {
+    final u = currentUser ?? 'he';
+    profiles[u]?.statusText = text;
+    notifyListeners();
+    try { await ElysionApi.updateProfileFields(u, {'status_text': text}); } catch (_) {}
+  }
+
+  Future<void> updateProfileImage({required bool isBanner}) async {
+    final b64 = await NativeBridge.pickImageBase64();
+    if (b64 == null || b64.isEmpty) return;
+    final u = currentUser ?? 'he';
+    if (isBanner) {
+      profiles[u]?.bannerUrl = b64;
+      notifyListeners();
+      await ElysionApi.updateProfileFields(u, {'banner_url': b64});
+    } else {
+      profiles[u]?.avatarUrl = b64;
+      notifyListeners();
+      await ElysionApi.updateProfileFields(u, {'avatar_url': b64});
+    }
+  }
+
+  Future<void> updateTrackNote(Track t, String note) async {
+    final u = currentUser ?? 'he';
+    t.noteText = note.trim().isEmpty ? null : note.trim();
+    t.noteAuthor = t.noteText != null ? u : null;
     notifyListeners();
     try {
-      final results = await Future.wait([
-        ElysionApi.fetchTracks(),
-        ElysionApi.fetchPlaylists(),
-        ElysionApi.fetchPlaylistTracks(),
-        ElysionApi.fetchProfiles(),
-      ]);
-      tracks = results[0] as List<Track>;
-      playlists = results[1] as List<ElysionPlaylist>;
-      playlistMap = results[2] as Map<String, List<String>>;
-      profiles = results[3] as Map<String, UserProfile>;
+      await ElysionApi.updateTrackFields(t.id, {'note_text': t.noteText, 'note_author': t.noteAuthor});
+    } catch (_) {}
+  }
 
-      if (currentTrack == null && tracks.isNotEmpty) {
-        final prefs = await SharedPreferences.getInstance();
-        final lastId = prefs.getString('elysion_last_track_id');
-        if (lastId != null) {
-          final idx = tracks.indexWhere((t) => t.id == lastId);
-          if (idx >= 0) {
-            queue = List<Track>.from(tracks);
-            currentIndex = idx;
-            _updateCoverColors(queue[currentIndex]);
-          }
-        }
-      }
-    } catch (_) {} finally {
-      isLoading = false;
+  Future<void> deleteTrackFromLibrary(Track t) async {
+    allTracks.removeWhere((x) => x.id == t.id);
+    queue.removeWhere((x) => x.id == t.id);
+    notifyListeners();
+    try { await ElysionApi.deleteTrack(t.id); } catch (_) {}
+  }
+
+  Future<ElysionPlaylist?> createNewPlaylist(String name, String desc, {String? coverBase64}) async {
+    final pl = await ElysionApi.createPlaylist(
+      name: name,
+      description: desc,
+      createdBy: currentUser ?? 'he',
+      coverUrl: coverBase64,
+    );
+    if (pl != null) {
+      playlists.add(pl);
+      playlistTrackIds[pl.id] = [];
       notifyListeners();
     }
+    return pl;
   }
 
-  Future<void> _saveTrackStats() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('elysion_v11_track_stats', jsonEncode(trackStats));
+  Future<void> addTracksToExistingPlaylist(String playlistId, List<String> trackIds) async {
+    final existing = playlistTrackIds[playlistId] ?? [];
+    final toAdd = trackIds.where((id) => !existing.contains(id)).toList();
+    if (toAdd.isEmpty) return;
+    playlistTrackIds[playlistId] = [...existing, ...toAdd];
+    notifyListeners();
+    await ElysionApi.addTracksToPlaylist(playlistId, toAdd, existing.length);
   }
 
-  void _recordWaveFeedback(Track tr, String type) {
-    final st = trackStats.putIfAbsent(tr.id, () => {'plays': 0, 'skips': 0, 'lastAt': 0});
-    final arts = tr.artistsList.map((e) => e.toLowerCase()).toList();
-    final mood = (tr.mood ?? '').toLowerCase();
-    if (type == 'skip') {
-      st['skips'] = (st['skips'] ?? 0) + 1;
-      for (final a in arts) { _waveArtistBias[a] = max(-24.0, (_waveArtistBias[a] ?? 0) - 9.0); }
-      if (mood.isNotEmpty) _waveMoodBias[mood] = max(-16.0, (_waveMoodBias[mood] ?? 0) - 6.0);
-      _saveTrackStats();
-      // Preserve immediate next track (currentIndex + 1) so cover swipe never desyncs!
-      if (playContextLabel.toLowerCase().contains('волна') && currentIndex >= 0 && currentIndex + 2 < queue.length) {
-        final head = queue.sublist(0, currentIndex + 2);
-        final tailIds = queue.sublist(currentIndex + 2).map((t) => t.id).toSet();
-        final fresh = buildSmartWaveQueue().where((t) => tailIds.contains(t.id)).toList();
-        if (fresh.isNotEmpty) queue = [...head, ...fresh];
+  Future<void> batchRefreshCovers({required bool onlyEmpty}) async {
+    if (refreshingCovers) return;
+    refreshingCovers = true;
+    coverRefreshStatus = 'Подбираем HD-обложки...';
+    notifyListeners();
+    int updated = 0;
+    final targets = onlyEmpty
+        ? allTracks.where((t) => (t.rawCoverUrl ?? '').trim().isEmpty).toList()
+        : List<Track>.from(allTracks);
+    for (int i = 0; i < targets.length; i++) {
+      final t = targets[i];
+      coverRefreshStatus = 'Обложка ${i + 1} из ${targets.length}...';
+      notifyListeners();
+      final url = await ElysionApi.searchHdCover(t.artist, t.title);
+      if (url != null && url.isNotEmpty) {
+        t.rawCoverUrl = url;
+        updated++;
+        await ElysionApi.updateTrackFields(t.id, {'cover_url': url});
       }
-    } else {
-      if (type == 'complete') {
-        st['plays'] = (st['plays'] ?? 0) + 1;
-        st['lastAt'] = DateTime.now().millisecondsSinceEpoch;
+    }
+    refreshingCovers = false;
+    coverRefreshStatus = 'Обновлено обложек: $updated';
+    notifyListeners();
+  }
+
+  // WAVE 4.0 ENGINE
+  void startWave({String? scenario, String? balance, Track? seedTrack}) {
+    if (allTracks.isEmpty) return;
+    if (scenario != null) waveScenario = scenario;
+    if (balance != null) waveBalance = balance;
+    waveSeedTrackId = seedTrack?.id;
+    waveSeedTitle = seedTrack?.title;
+
+    final me = currentUser ?? 'he';
+    final partner = me == 'he' ? 'she' : 'he';
+    final rng = Random();
+
+    Set<String> coOccurred = {};
+    if (seedTrack != null) {
+      for (final ids in playlistTrackIds.values) {
+        if (ids.contains(seedTrack.id)) coOccurred.addAll(ids);
       }
-      for (final a in arts) { _waveArtistBias[a] = min(20.0, (_waveArtistBias[a] ?? 0) + (type == 'like' ? 8.0 : 5.0)); }
-      if (mood.isNotEmpty) _waveMoodBias[mood] = min(14.0, (_waveMoodBias[mood] ?? 0) + 4.0);
-      _saveTrackStats();
-    }
-  }
-
-  List<Track> buildSmartWaveQueue() {
-    if (tracks.isEmpty) return [];
-    final u = activeUser ?? 'he';
-    final p = partnerId;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final rnd = Random();
-    final myLikedArts = <String>{};
-    for (final t in tracks) {
-      if (t.isLikedBy(u)) myLikedArts.addAll(t.artistsList.map((e) => e.toLowerCase()));
     }
 
-    double score(Track tr) {
-      double s = 12.0 + rnd.nextDouble() * 6.0;
-      final st = trackStats[tr.id];
-      final plays = st?['plays'] ?? 0;
-      final skips = st?['skips'] ?? 0;
-      final lastAt = st?['lastAt'] ?? 0;
-      final hrs = lastAt > 0 ? (now - lastAt) / 3600000.0 : 9999.0;
+    final scored = <MapEntry<Track, double>>[];
+    for (final t in allTracks) {
+      if (seedTrack != null && t.id == seedTrack.id) continue;
+      double s = 1.0 + rng.nextDouble() * 1.4;
+      final myLike = t.isLikedBy(me);
+      final pLike = t.isLikedBy(partner);
 
-      if (hrs < 6) { s -= 28; }
-      else if (hrs < 24) { s -= 14; }
-      else if (hrs > 336 && plays > 0) { s += 11; }
+      if (waveBalance == 'mine' && myLike) s += 3.2;
+      if (waveBalance == 'partner' && pLike) s += 3.2;
+      if (waveBalance == '50-50' && (myLike || pLike)) s += 2.2;
+      if (t.isMatch) s += 1.6;
 
-      s -= min(14.0, skips * 3.5);
-      final arts = tr.artistsList.map((e) => e.toLowerCase()).toList();
-      for (final a in arts) { s += _waveArtistBias[a] ?? 0; }
-      final mood = (tr.mood ?? '').toLowerCase();
-      if (mood.isNotEmpty) s += _waveMoodBias[mood] ?? 0;
-
-      final partnerOnly = tr.isLikedBy(p) && !tr.isLikedBy(u);
-      if (partnerOnly && arts.any(myLikedArts.contains)) s += 12;
-
-      if (waveChar == 'fav') s += (tr.isMatch ? 13 : (tr.isLikedBy(u) ? 7 : -6)) + min(8, plays);
-      if (waveChar == 'forgotten') s += (hrs > 336 ? 14 : -10) - min(6, plays);
-      if (waveChar == 'discover') s += partnerOnly ? 17 : -6;
-      if (waveVibe == 'night' && (mood.contains('ноч') || mood.contains('calm'))) s += 10;
-      if (waveVibe == 'energy' && (mood.contains('драйв') || mood.contains('энерг'))) s += 10;
-      return s;
-    }
-
-    var base = List<Track>.from(tracks);
-    if (waveBalance == 'matches') { final f = base.where((t) => t.isMatch).toList(); if (f.isNotEmpty) base = f; }
-    else if (waveBalance == 'he') { final f = base.where((t) => t.likedHe).toList(); if (f.isNotEmpty) base = f; }
-    else if (waveBalance == 'she') { final f = base.where((t) => t.likedShe).toList(); if (f.isNotEmpty) base = f; }
-
-    base.sort((a, b) => score(b).compareTo(score(a)));
-
-    // Min-gap 3-4 artist spacing
-    final result = <Track>[];
-    final rem = List<Track>.from(base);
-    while (rem.isNotEmpty) {
-      final recent = result.length > 4 ? result.sublist(result.length - 4) : result;
-      final recentArts = recent.map((t) => t.artistsList.isNotEmpty ? t.artistsList.first.toLowerCase() : '').toSet();
-      var idx = rem.indexWhere((t) => t.artistsList.isNotEmpty && !recentArts.contains(t.artistsList.first.toLowerCase()));
-      if (idx < 0) idx = 0;
-      result.add(rem.removeAt(idx));
-    }
-    return result;
-  }
-
-  Future<void> launchWave({String? scene}) async {
-    if (scene == 'evening') { waveBalance = 'matches'; waveChar = 'all'; waveVibe = 'night'; }
-    else if (scene == 'road') { waveBalance = '50-50'; waveChar = 'all'; waveVibe = 'energy'; }
-    else if (scene == 'partner') { waveBalance = partnerId; waveChar = 'discover'; waveVibe = 'any'; }
-    else if (scene == 'forgotten') { waveBalance = '50-50'; waveChar = 'forgotten'; waveVibe = 'any'; }
-    final q = buildSmartWaveQueue();
-    if (q.isEmpty) return;
-    await playTrack(q.first, customQueue: q, contextLabel: 'Наша волна · $waveBalance');
-  }
-
-  Future<void> launchWaveByTrack(Track seed) async {
-    final seedArts = seed.artistsList.map((e) => e.toLowerCase()).toSet();
-    final coPl = <String, int>{};
-    playlistMap.values.forEach((ids) {
-      if (ids.contains(seed.id)) {
-        for (final id in ids) { if (id != seed.id) coPl[id] = (coPl[id] ?? 0) + 1; }
+      if (waveScenario == 'couple') {
+        if (t.isMatch) s += 4.0;
+        if (t.mood == 'night' || t.mood == 'chill') s += 1.8;
+      } else if (waveScenario == 'drive') {
+        if (t.mood == 'drive' || t.mood == 'hype') s += 3.5;
+        if (myLike) s += 1.5;
+      } else if (waveScenario == 'partner') {
+        if (pLike && !myLike) s += 5.5;
+      } else if (waveScenario == 'forgotten') {
+        if (!_recentPlayedIds.contains(t.id)) s += 3.0;
       }
+
+      if (seedTrack != null) {
+        final seedArtists = seedTrack.artistsList.map((a) => a.toLowerCase()).toSet();
+        if (t.artistsList.any((a) => seedArtists.contains(a.toLowerCase()))) s += 6.0;
+        if (coOccurred.contains(t.id)) s += 3.5;
+        if (seedTrack.mood != null && t.mood == seedTrack.mood) s += 1.8;
+      }
+
+      if (_recentPlayedIds.contains(t.id)) s -= 4.5;
+      for (final a in t.artistsList) {
+        final pen = _sessionArtistPenalty[a] ?? 0;
+        if (pen > 0) s -= pen * 3.0;
+      }
+      scored.add(MapEntry(t, s));
+    }
+
+    scored.sort((a, b) => b.value.compareTo(a.value));
+    final list = <Track>[];
+    if (seedTrack != null) list.add(seedTrack);
+    list.addAll(scored.take(40).map((e) => e.key));
+
+    final label = seedTrack != null
+        ? 'Волна по треку · ${seedTrack.title}'
+        : 'Наша волна · ${waveScenario == 'partner' ? 'Вкус $partnerName' : waveBalance}';
+    playFromList(list, 0, source: label);
+  }
+
+  void _adaptWaveTailPreservingNext() {
+    if (!queueSource.contains('Волна') && !queueSource.contains('волна')) return;
+    if (currentIndex + 2 >= queue.length) return;
+    final tail = queue.sublist(currentIndex + 2);
+    tail.sort((a, b) {
+      final pa = a.artistsList.fold<int>(0, (s, x) => s + (_sessionArtistPenalty[x] ?? 0));
+      final pb = b.artistsList.fold<int>(0, (s, x) => s + (_sessionArtistPenalty[x] ?? 0));
+      return pa.compareTo(pb);
     });
-    final rnd = Random();
-    final scored = tracks.where((t) => t.id != seed.id).toList()
-      ..sort((a, b) {
-        double sc(Track t) {
-          double s = rnd.nextDouble() * 4;
-          if (t.artistsList.any((x) => seedArts.contains(x.toLowerCase()))) s += 26;
-          s += min(18, (coPl[t.id] ?? 0) * 9);
-          if (t.isMatch) s += 5;
-          return s;
-        }
-        return sc(b).compareTo(sc(a));
-      });
-    final q = [seed, ...scored.take(49)];
-    await playTrack(seed, customQueue: q, contextLabel: 'Волна · ${seed.title}');
+    queue = [...queue.sublist(0, currentIndex + 2), ...tail];
   }
 
-  Future<void> playTrack(Track track, {List<Track>? customQueue, String? contextLabel}) async {
-    final list = (customQueue != null && customQueue.isNotEmpty) ? List<Track>.from(customQueue) : List<Track>.from(tracks);
-    final idx = list.indexWhere((t) => t.id == track.id);
-    queue = list;
-    currentIndex = idx >= 0 ? idx : 0;
-    if (contextLabel != null) playContextLabel = contextLabel;
-    _completedLoggedFor = null;
-    notifyListeners();
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('elysion_last_track_id', track.id);
-    _updateCoverColors(queue[currentIndex]);
-
-    final d = await _audioCacheDir();
-    final local = File('${d.path}/${track.id}.mp3');
-    try {
-      await audioHandler.loadTrackSource(queue[currentIndex], localFilePath: local.existsSync() ? local.path : null);
-      if (playbackSpeed != 1.0) await player.setSpeed(playbackSpeed);
-      if (!local.existsSync()) _cacheTrackInBackground(queue[currentIndex]);
-    } catch (_) {}
-
-    if (jamActive && !_suppressJam) {
-      jam.broadcast({'action': 'play', 'trackId': track.id, 'position': 0, 'isPlaying': true, 'speed': playbackSpeed, 'sender': activeUser ?? 'he'});
-    }
-    notifyListeners();
-  }
-
-  Future<void> togglePlay() async {
-    if (currentTrack == null) return;
-    if (player.playing) {
-      await audioHandler.pause();
-    } else {
-      if (player.processingState == ProcessingState.idle) {
-        await playTrack(currentTrack!, customQueue: queue, contextLabel: playContextLabel);
-        return;
-      } else {
-        await audioHandler.play();
-      }
-    }
-    if (jamActive && !_suppressJam) {
-      jam.broadcast({'action': player.playing ? 'play' : 'pause', 'trackId': currentTrack!.id, 'position': player.position.inSeconds, 'isPlaying': player.playing, 'sender': activeUser ?? 'he'});
-    }
-    notifyListeners();
-  }
-
-  Future<void> nextTrack() async {
-    if (queue.isEmpty) return;
-    final cur = currentTrack;
-    if (cur != null && player.position.inSeconds >= 1 && player.position.inSeconds < 15) {
-      _recordWaveFeedback(cur, 'skip');
-    }
-    if (repeatOne && cur != null) {
-      await player.seek(Duration.zero);
-      await player.play();
-      return;
-    }
-    if (shuffle && queue.length > 1) {
-      final rnd = Random();
-      int nIdx = currentIndex;
-      while (nIdx == currentIndex) { nIdx = rnd.nextInt(queue.length); }
-      currentIndex = nIdx;
-    } else {
-      currentIndex = (currentIndex + 1) % queue.length;
-    }
-    await playTrack(queue[currentIndex], customQueue: queue, contextLabel: playContextLabel);
-  }
-
-  Future<void> prevTrack({bool forcePrev = false}) async {
-    if (queue.isEmpty) return;
-    if (!forcePrev && player.position.inSeconds > 3) {
-      await player.seek(Duration.zero);
-      return;
-    }
-    currentIndex = (currentIndex - 1 + queue.length) % queue.length;
-    await playTrack(queue[currentIndex], customQueue: queue, contextLabel: playContextLabel);
-  }
-
-  void toggleShuffle() { shuffle = !shuffle; notifyListeners(); }
-  void toggleRepeat() { repeatOne = !repeatOne; notifyListeners(); }
-
-  Future<void> toggleLike(Track track) async {
-    final u = activeUser ?? 'he';
-    final nextVal = !track.isLikedBy(u);
-    if (u == 'he') track.likedHe = nextVal; else track.likedShe = nextVal;
-    if (nextVal) _recordWaveFeedback(track, 'like');
-    notifyListeners();
-    try { await ElysionApi.updateTrackLike(track.id, u, nextVal); } catch (_) {}
-  }
-
-  Future<void> pinTrackToProfile(Track track) async {
-    final u = activeUser ?? 'he';
-    profiles[u]?.pinnedTrackId = track.id;
-    notifyListeners();
-    try { await ElysionApi.updateProfileFields(u, {'pinned_track_id': track.id}); } catch (_) {}
-  }
-
-  Future<void> saveTrackNote(Track track, String note) async {
-    final u = activeUser ?? 'he';
-    track.noteText = note.trim();
-    track.noteAuthor = u;
-    notifyListeners();
-    try { await ElysionApi.updateTrackFields(track.id, {'note_text': note.trim(), 'note_author': u}); } catch (_) {}
-  }
-
-  Future<void> updateStatusText(String text) async {
-    final u = activeUser ?? 'he';
-    profiles[u]?.statusText = text.trim();
-    notifyListeners();
-    try { await ElysionApi.updateProfileFields(u, {'status_text': text.trim()}); } catch (_) {}
-  }
-
-  Future<void> toggleJamRoom() async {
-    if (jamActive) {
+  // LIVE JAM 2.0
+  Future<void> toggleJam() async {
+    haptic();
+    if (jamConnected) {
       await jam.disconnect();
     } else {
-      await jam.connect();
+      await jam.connect(presenceKey: 'native_${currentUser ?? 'he'}');
     }
+  }
+
+  void _broadcastJamState() {
+    final t = currentTrack;
+    if (t == null) return;
+    jam.broadcast({
+      'type': 'sync',
+      'from': currentUser ?? 'he',
+      'trackId': t.id,
+      'title': t.title,
+      'artist': t.artist,
+      'playing': player.playing,
+      'position': player.position.inMilliseconds / 1000.0,
+    });
   }
 
   void sendJamChat(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return;
-    final who = activeUser == 'she' ? 'Маша' : 'Рома';
-    jamChat.add(JamMessage(who, clean, DateTime.now()));
-    jam.broadcast({'action': 'chat', 'sender': activeUser ?? 'he', 'author': who, 'text': clean});
+    final who = (currentUser ?? 'he') == 'he' ? 'Рома' : 'Маша';
+    jamMessages.add(JamMessage(who, clean, DateTime.now()));
+    if (jamConnected) {
+      jam.broadcast({'type': 'chat', 'from': who, 'text': clean});
+    }
     notifyListeners();
   }
 
-  void sendJamReaction(String label) {
-    lastJamReaction = label;
-    jam.broadcast({'action': 'reaction', 'sender': activeUser ?? 'he', 'reaction': label});
+  void sendJamReaction(String kind) {
+    haptic();
+    _spawnReaction(kind);
+    final who = (currentUser ?? 'he') == 'he' ? 'Рома' : 'Маша';
+    if (jamConnected) {
+      jam.broadcast({'type': 'reaction', 'from': who, 'kind': kind});
+    }
+  }
+
+  void _spawnReaction(String kind) {
+    final r = FloatingReaction(++_reactionSeq, kind, 0.18 + Random().nextDouble() * 0.64);
+    floatingReactions.add(r);
     notifyListeners();
+    Future.delayed(const Duration(milliseconds: 2200), () {
+      floatingReactions.removeWhere((x) => x.id == r.id);
+      notifyListeners();
+    });
+  }
+
+  void joinPartnerTrack() {
+    if (partnerTrackId == null) return;
+    final idx = allTracks.indexWhere((t) => t.id == partnerTrackId);
+    if (idx >= 0) {
+      playFromList(allTracks, idx, source: 'Live Jam', broadcastJam: false);
+    }
   }
 
   void _handleJamEvent(Map<String, dynamic> p) async {
-    if (p['sender'] == activeUser) return;
-    final act = (p['action'] ?? '').toString();
-    if (act == 'chat') {
-      jamChat.add(JamMessage((p['author'] ?? 'Партнёр').toString(), (p['text'] ?? '').toString(), DateTime.now()));
+    final type = p['type']?.toString();
+    if (type == 'chat') {
+      jamMessages.add(JamMessage((p['from'] ?? partnerName).toString(), (p['text'] ?? '').toString(), DateTime.now()));
+      partnerOnline = true;
+      notifyListeners();
+    } else if (type == 'reaction') {
+      partnerOnline = true;
+      _spawnReaction((p['kind'] ?? 'heart').toString());
+    } else if (type == 'sync') {
+      partnerOnline = true;
+      final tid = p['trackId']?.toString();
+      partnerTrackId = tid;
+      partnerTrackTitle = p['title']?.toString();
+      partnerTrackArtist = p['artist']?.toString();
+      if (tid == null) { notifyListeners(); return; }
+      _applyingRemoteJam = true;
+      try {
+        if (currentTrack?.id != tid) {
+          final idx = allTracks.indexWhere((t) => t.id == tid);
+          if (idx >= 0) {
+            await playFromList(allTracks, idx, source: 'Live Jam', broadcastJam: false);
+          }
+        }
+        final pos = (p['position'] is num) ? (p['position'] as num).toDouble() : 0.0;
+        if ((player.position.inMilliseconds / 1000.0 - pos).abs() > 1.8) {
+          await player.seek(Duration(milliseconds: (pos * 1000).round()));
+        }
+        final playing = p['playing'] == true;
+        if (playing && !player.playing) {
+          await player.play();
+        } else if (!playing && player.playing) {
+          await player.pause();
+        }
+      } finally {
+        _applyingRemoteJam = false;
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadLyricsForCurrent() async {
+    final t = currentTrack;
+    if (t == null) return;
+    if (_lyricsCache.containsKey(t.id)) {
+      currentLyrics = _lyricsCache[t.id];
       notifyListeners();
       return;
     }
-    if (act == 'reaction') {
-      lastJamReaction = (p['reaction'] ?? '').toString();
-      notifyListeners();
-      return;
-    }
-    final tid = p['trackId']?.toString();
-    final posSec = (p['position'] is num) ? (p['position'] as num).toDouble() : 0.0;
-    if (tid != null && (act == 'play' || act == 'heartbeat_sync' || act == 'sync')) {
-      final found = tracks.where((t) => t.id == tid).firstOrNull;
-      if (found != null) {
-        _suppressJam = true;
-        if (currentTrack?.id != found.id) {
-          await playTrack(found, contextLabel: 'Live Jam');
-        }
-        if ((player.position.inSeconds - posSec).abs() > 2.5) {
-          await player.seek(Duration(milliseconds: (posSec * 1000).round()));
-        }
-        if (p['isPlaying'] == false && player.playing) await audioHandler.pause();
-        if (p['isPlaying'] == true && !player.playing) await audioHandler.play();
-        _suppressJam = false;
-      }
-    } else if (act == 'pause') {
-      _suppressJam = true;
-      await audioHandler.pause();
-      _suppressJam = false;
-    }
+    lyricsLoading = true;
+    notifyListeners();
+    final data = await ElysionApi.fetchLyrics(t);
+    _lyricsCache[t.id] = data;
+    if (currentTrack?.id == t.id) currentLyrics = data;
+    lyricsLoading = false;
+    notifyListeners();
   }
 
-  Future<LyricsData> getLyrics(Track track) async {
-    if (lyricsCache.containsKey(track.id)) return lyricsCache[track.id]!;
-    final data = await ElysionApi.fetchLyrics(track);
-    lyricsCache[track.id] = data;
-    return data;
-  }
-
-  List<Track> getSmartPlaylist(String id) {
-    final u = activeUser ?? 'he';
-    if (id == 'matches') return tracks.where((t) => t.isMatch).toList();
-    if (id == 'my-likes') return tracks.where((t) => t.isLikedBy(u)).toList();
-    if (id == 'partner-taste') return tracks.where((t) => t.isLikedBy(partnerId) && !t.isLikedBy(u)).toList();
-    if (id == 'all') return List<Track>.from(tracks);
-    final ids = playlistMap[id] ?? [];
-    final byId = {for (final t in tracks) t.id: t};
-    return ids.map((tid) => byId[tid]).whereType<Track>().toList();
-  }
-
-  List<ArtistSummary> getArtistsSummary([String? forUser]) {
-    final u = forUser ?? activeUser ?? 'he';
-    final secMap = profiles[u]?.artistSec ?? {};
-    final counts = <String, int>{};
-    final covers = <String, String>{};
-    final canonical = <String, String>{};
-    for (final t in tracks) {
-      if (forUser != null && !t.isLikedBy(forUser)) continue;
-      for (final a in t.artistsList) {
-        final k = a.toLowerCase();
-        canonical.putIfAbsent(k, () => a);
-        counts[k] = (counts[k] ?? 0) + 1;
-        if (!covers.containsKey(k) && t.coverUrl.isNotEmpty) covers[k] = t.coverUrl;
-      }
-    }
-    final list = canonical.entries.map((e) => ArtistSummary(
-      name: e.value,
-      trackCount: counts[e.key] ?? 0,
-      listenSec: secMap[e.value] ?? 0,
-      coverUrl: covers[e.key] ?? '',
-    )).toList();
-    list.sort((a, b) => b.listenSec != a.listenSec ? b.listenSec.compareTo(a.listenSec) : b.trackCount.compareTo(a.trackCount));
-    return list;
-  }
-
-  List<Track> getArtistTracks(String artistName) {
-    final nl = artistName.toLowerCase();
-    return tracks.where((t) => t.artistsList.any((a) => a.toLowerCase() == nl) || t.artist.toLowerCase().contains(nl)).toList();
+  @override
+  void dispose() {
+    _sleepTimer?.cancel();
+    _fadeTimer?.cancel();
+    jam.disconnect();
+    player.dispose();
+    super.dispose();
   }
 }

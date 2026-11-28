@@ -1,16 +1,158 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
-import '../services/audio_controller.dart';
 import '../theme/elysion_theme.dart';
-import '../screens/artist_screen.dart';
-import '../screens/player_screen.dart';
 
-class TrackCover extends StatelessWidget {
+// Memory cache for decoded base64 images (avatars, banners, playlist covers)
+final Map<String, Uint8List> _b64Cache = {};
+
+Uint8List? _decodeBase64Image(String dataUri) {
+  if (_b64Cache.containsKey(dataUri)) return _b64Cache[dataUri];
+  final idx = dataUri.indexOf(',');
+  if (idx <= 0) return null;
+  try {
+    final bytes = base64Decode(dataUri.substring(idx + 1).replaceAll(RegExp(r'\s+'), ''));
+    if (_b64Cache.length > 40) _b64Cache.clear();
+    _b64Cache[dataUri] = bytes;
+    return bytes;
+  } catch (_) {
+    return null;
+  }
+}
+
+class ElysionImage extends StatelessWidget {
+  final String? url;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+  final double radius;
+  final Widget? placeholder;
+
+  const ElysionImage({
+    super.key,
+    required this.url,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+    this.radius = 0,
+    this.placeholder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final u = (url ?? '').trim();
+    Widget child;
+    final fb = placeholder ??
+        Container(
+          width: width,
+          height: height,
+          color: const Color(0xFF1A141C),
+          child: const Center(
+            child: Icon(Icons.music_note_rounded, color: Colors.white24, size: 22),
+          ),
+        );
+
+    if (u.isEmpty) {
+      child = fb;
+    } else if (u.startsWith('data:image')) {
+      final bytes = _decodeBase64Image(u);
+      if (bytes != null) {
+        child = Image.memory(
+          bytes,
+          width: width,
+          height: height,
+          fit: fit,
+          gaplessPlayback: true,
+        );
+      } else {
+        child = fb;
+      }
+    } else {
+      final resolved = (u.startsWith('http://') || u.startsWith('https://')) ? u : '$kWorkerUrl/cover/$u';
+      child = CachedNetworkImage(
+        imageUrl: resolved,
+        width: width,
+        height: height,
+        fit: fit,
+        fadeInDuration: const Duration(milliseconds: 240),
+        fadeOutDuration: const Duration(milliseconds: 160),
+        placeholder: (_, __) => fb,
+        errorWidget: (_, __, ___) => fb,
+      );
+    }
+
+    if (radius > 0) {
+      return ClipRRect(borderRadius: BorderRadius.circular(radius), child: child);
+    }
+    return child;
+  }
+}
+
+class ElysionAvatar extends StatelessWidget {
+  final String? url;
+  final String fallbackLetter;
+  final double size;
+  final Color borderColor;
+  final double borderWidth;
+
+  const ElysionAvatar({
+    super.key,
+    required this.url,
+    required this.fallbackLetter,
+    this.size = 44,
+    this.borderColor = Colors.white24,
+    this.borderWidth = 1.5,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasImg = (url ?? '').trim().isNotEmpty;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: borderColor, width: borderWidth),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF97316), Color(0xFFFB5A68)],
+        ),
+      ),
+      child: ClipOval(
+        child: hasImg
+            ? ElysionImage(
+                url: url,
+                width: size,
+                height: size,
+                placeholder: Center(
+                  child: Text(
+                    fallbackLetter,
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.42),
+                  ),
+                ),
+              )
+            : Center(
+                child: Text(
+                  fallbackLetter,
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.42),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+// Smooth cross-fading cover art (zero grey flash on track change!)
+class ElysionCover extends StatelessWidget {
   final String url;
   final double size;
   final double radius;
-  const TrackCover({super.key, required this.url, this.size = 48, this.radius = 12});
+
+  const ElysionCover({super.key, required this.url, required this.size, this.radius = 12});
 
   @override
   Widget build(BuildContext context) {
@@ -19,179 +161,572 @@ class TrackCover extends StatelessWidget {
       child: SizedBox(
         width: size,
         height: size,
-        child: url.isNotEmpty
-            ? CachedNetworkImage(
-                imageUrl: url,
-                fit: BoxFit.cover,
-                placeholder: (_, __) => Container(color: const Color(0x18FFFFFF)),
-                errorWidget: (_, __, ___) => _fallback(),
-              )
-            : _fallback(),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 340),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: ElysionImage(
+            key: ValueKey(url),
+            url: url,
+            width: size,
+            height: size,
+          ),
+        ),
       ),
     );
   }
-
-  Widget _fallback() => Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(colors: [Color(0xFF3B1D60), Color(0xFF1A1033)]),
-        ),
-        child: Icon(Icons.music_note_rounded, color: cAlpha(Colors.white, 0.4), size: size * 0.45),
-      );
 }
 
-void showTrackOptionsSheet(BuildContext context, ElysionAppController ctrl, Track track) {
-  final noteCtrl = TextEditingController(text: track.noteText ?? '');
-  showModalBottomSheet(
-    context: context,
-    backgroundColor: const Color(0xFF120B24),
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(width: 40, height: 4, decoration: BoxDecoration(color: cAlpha(Colors.white, 0.2), borderRadius: BorderRadius.circular(4))),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                TrackCover(url: track.coverUrl, size: 48, radius: 12),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white)),
-                      Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cAlpha(Colors.white, 0.6))),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            _sheetAction(Icons.waves_rounded, 'Запустить волну по треку', () {
-              Navigator.of(ctx).pop();
-              ctrl.launchWaveByTrack(track);
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullPlayerSheet(ctrl: ctrl)));
-            }),
-            _sheetAction(Icons.push_pin_rounded, 'Закрепить в профиле', () {
-              Navigator.of(ctx).pop();
-              ctrl.pinTrackToProfile(track);
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Трек закреплён в профиле')));
-            }),
-            _sheetAction(Icons.person_search_rounded, 'Перейти к исполнителю', () {
-              Navigator.of(ctx).pop();
-              final first = track.artistsList.isNotEmpty ? track.artistsList.first : track.artist;
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(ctrl: ctrl, artistName: first)));
-            }),
-            _sheetAction(Icons.edit_note_rounded, 'Личная заметка к треку', () {
-              Navigator.of(ctx).pop();
-              showDialog(
-                context: context,
-                builder: (dCtx) => AlertDialog(
-                  backgroundColor: const Color(0xFF160E2B),
-                  title: const Text('Заметка к треку', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
-                  content: TextField(
-                    controller: noteCtrl,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(hintText: 'Тёплое воспоминание...', hintStyle: TextStyle(color: cAlpha(Colors.white, 0.4))),
-                  ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.of(dCtx).pop(), child: const Text('Отмена')),
-                    ElevatedButton(
-                      onPressed: () {
-                        ctrl.saveTrackNote(track, noteCtrl.text);
-                        Navigator.of(dCtx).pop();
-                      },
-                      child: const Text('Сохранить'),
-                    ),
-                  ],
-                ),
-              );
-            }),
+// Warm atmospheric glow backdrop matching Web v3.2 across all tabs
+class AmbientBackdrop extends StatelessWidget {
+  final Color c1;
+  final Color c2;
+  final Widget child;
+
+  const AmbientBackdrop({super.key, required this.c1, required this.c2, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 700),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        color: kBgDark,
+        gradient: RadialGradient(
+          center: const Alignment(0.65, -0.78),
+          radius: 1.35,
+          colors: [
+            cAlpha(c2, 0.34),
+            cAlpha(c1, 0.16),
+            kBgDark,
           ],
+          stops: const [0.0, 0.42, 1.0],
         ),
       ),
-    ),
-  );
+      child: child,
+    );
+  }
 }
 
-Widget _sheetAction(IconData icon, String label, VoidCallback onTap) => ListTile(
-      leading: Icon(icon, color: Colors.white70, size: 22),
-      title: Text(label, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      onTap: onTap,
-    );
+class GlassCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final double radius;
+  final Color? color;
+  final Color? borderColor;
 
-class TrackRowTile extends StatelessWidget {
-  final Track track;
-  final String activeUser;
-  final bool isPlaying;
-  final Color accentColor;
-  final VoidCallback onTap;
-  final VoidCallback onLike;
-  final VoidCallback? onMore;
-  final int? rankNumber;
-
-  const TrackRowTile({
+  const GlassCard({
     super.key,
-    required this.track,
-    required this.activeUser,
-    required this.isPlaying,
-    required this.accentColor,
-    required this.onTap,
-    required this.onLike,
-    this.onMore,
-    this.rankNumber,
+    required this.child,
+    this.padding,
+    this.radius = 22,
+    this.color,
+    this.borderColor,
   });
 
   @override
   Widget build(BuildContext context) {
-    final liked = track.isLikedBy(activeUser);
-    return InkWell(
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color ?? cAlpha(Colors.white, 0.065),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: borderColor ?? cAlpha(Colors.white, 0.11)),
+      ),
+      child: child,
+    );
+  }
+}
+
+// 2x2 real album-art mosaic card for smart playlists (Web v3.2 1:1)
+class PlaylistMosaicCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final String? singleCoverUrl;
+  final List<String> mosaicUrls;
+  final VoidCallback onTap;
+
+  const PlaylistMosaicCard({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    this.singleCoverUrl,
+    required this.mosaicUrls,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasSingle = (singleCoverUrl ?? '').trim().isNotEmpty;
+    final imgs = mosaicUrls.where((u) => u.trim().isNotEmpty).take(4).toList();
+
+    return GestureDetector(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        height: 118,
         decoration: BoxDecoration(
-          color: isPlaying ? cAlpha(accentColor, 0.16) : const Color(0x0DFFFFFF),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: isPlaying ? cAlpha(accentColor, 0.45) : const Color(0x12FFFFFF)),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: cAlpha(Colors.white, 0.12)),
+          color: const Color(0xFF19141C),
         ),
-        child: Row(
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            if (rankNumber != null)
-              SizedBox(
-                width: 24,
-                child: Text(
-                  '$rankNumber',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: rankNumber == 1 ? accentColor : cAlpha(Colors.white, 0.45)),
+            if (hasSingle)
+              ElysionImage(url: singleCoverUrl, fit: BoxFit.cover)
+            else if (imgs.length >= 4)
+              Column(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Expanded(child: ElysionImage(url: imgs[0], fit: BoxFit.cover)),
+                        Expanded(child: ElysionImage(url: imgs[1], fit: BoxFit.cover)),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Expanded(child: ElysionImage(url: imgs[2], fit: BoxFit.cover)),
+                        Expanded(child: ElysionImage(url: imgs[3], fit: BoxFit.cover)),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            else if (imgs.isNotEmpty)
+              ElysionImage(url: imgs.first, fit: BoxFit.cover),
+            // Soft bottom scrim for crisp typography
+            Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    cAlpha(Colors.black, 0.12),
+                    cAlpha(Colors.black, 0.45),
+                    cAlpha(Colors.black, 0.86),
+                  ],
+                  stops: const [0.0, 0.48, 1.0],
                 ),
               ),
-            TrackCover(url: track.coverUrl, size: 46, radius: 12),
-            const SizedBox(width: 12),
-            Expanded(
+            ),
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 11,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: isPlaying ? accentColor : Colors.white)),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800),
+                  ),
                   const SizedBox(height: 2),
-                  Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cAlpha(Colors.white, 0.55))),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w500),
+                  ),
                 ],
               ),
             ),
-            IconButton(
-              onPressed: onLike,
-              icon: Icon(liked ? Icons.favorite_rounded : Icons.favorite_border_rounded, size: 20, color: liked ? accentColor : cAlpha(Colors.white, 0.35)),
-            ),
-            if (onMore != null)
-              IconButton(
-                onPressed: onMore,
-                icon: Icon(Icons.more_vert_rounded, size: 19, color: cAlpha(Colors.white, 0.42)),
-              ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// Signature Waveform Seekbar matching Web v3.2
+class WaveformSeekBar extends StatefulWidget {
+  final double progress; // 0..1
+  final String seed;
+  final Color activeColor;
+  final ValueChanged<double> onSeek;
+
+  const WaveformSeekBar({
+    super.key,
+    required this.progress,
+    required this.seed,
+    required this.activeColor,
+    required this.onSeek,
+  });
+
+  @override
+  State<WaveformSeekBar> createState() => _WaveformSeekBarState();
+}
+
+class _WaveformSeekBarState extends State<WaveformSeekBar> {
+  double? _dragValue;
+
+  List<double> _bars(String seed) {
+    int h = 2166136261;
+    for (int i = 0; i < seed.length; i++) {
+      h ^= seed.codeUnitAt(i);
+      h = (h * 16777619) & 0x7fffffff;
+    }
+    final rng = Random(h);
+    return List.generate(46, (i) {
+      final env = sin((i / 45.0) * pi);
+      return (0.22 + rng.nextDouble() * 0.62 * (0.45 + 0.55 * env)).clamp(0.18, 1.0);
+    });
+  }
+
+  void _updateFromLocal(double dx, double width) {
+    if (width <= 0) return;
+    final p = (dx / width).clamp(0.0, 1.0);
+    setState(() => _dragValue = p);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final val = (_dragValue ?? widget.progress).clamp(0.0, 1.0);
+    final bars = _bars(widget.seed);
+
+    return LayoutBuilder(
+      builder: (_, c) {
+        final w = c.maxWidth;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (d) => _updateFromLocal(d.localPosition.dx, w),
+          onHorizontalDragUpdate: (d) => _updateFromLocal(d.localPosition.dx, w),
+          onHorizontalDragEnd: (_) {
+            if (_dragValue != null) widget.onSeek(_dragValue!);
+            setState(() => _dragValue = null);
+          },
+          onTapDown: (d) {
+            final p = (d.localPosition.dx / w).clamp(0.0, 1.0);
+            widget.onSeek(p);
+          },
+          child: SizedBox(
+            height: 44,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _WaveformPainter(
+                bars: bars,
+                progress: val,
+                activeColor: widget.activeColor,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _WaveformPainter extends CustomPainter {
+  final List<double> bars;
+  final double progress;
+  final Color activeColor;
+
+  _WaveformPainter({required this.bars, required this.progress, required this.activeColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = bars.length;
+    final step = size.width / n;
+    final barW = (step * 0.54).clamp(2.2, 4.0);
+    final midY = size.height / 2;
+    final cursorX = progress * size.width;
+
+    final activePaint = Paint()
+      ..color = Colors.white
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = barW;
+
+    final inactivePaint = Paint()
+      ..color = cAlpha(Colors.white, 0.28)
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = barW;
+
+    for (int i = 0; i < n; i++) {
+      final x = i * step + step * 0.5;
+      final h = bars[i] * (size.height * 0.68);
+      final paint = x <= cursorX ? activePaint : inactivePaint;
+      canvas.drawLine(Offset(x, midY - h / 2), Offset(x, midY + h / 2), paint);
+    }
+
+    // Glowing vertical playhead cursor
+    final glowPaint = Paint()
+      ..color = cAlpha(Colors.white, 0.45)
+      ..strokeWidth = 6
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+    canvas.drawLine(Offset(cursorX, 5), Offset(cursorX, size.height - 5), glowPaint);
+
+    final linePaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(cursorX, 4), Offset(cursorX, size.height - 4), linePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _WaveformPainter old) =>
+      old.progress != progress || old.activeColor != activeColor || old.bars != bars;
+}
+
+// Signature Elysion Twin 4-point Stars Painter (used in Splash, Profile, Branding)
+class ElysionTwinStars extends StatelessWidget {
+  final double size;
+  final Color primaryColor;
+  final Color secondaryColor;
+  final double glow;
+
+  const ElysionTwinStars({
+    super.key,
+    this.size = 48,
+    this.primaryColor = Colors.white,
+    this.secondaryColor = const Color(0xFFFB5A68),
+    this.glow = 0.45,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(size, size),
+      painter: _TwinStarsPainter(primaryColor, secondaryColor, glow),
+    );
+  }
+}
+
+class _TwinStarsPainter extends CustomPainter {
+  final Color c1;
+  final Color c2;
+  final double glow;
+  _TwinStarsPainter(this.c1, this.c2, this.glow);
+
+  Path _starPath(Offset center, double r) {
+    final p = Path();
+    final inner = r * 0.24;
+    p.moveTo(center.dx, center.dy - r);
+    p.quadraticBezierTo(center.dx + inner * 0.4, center.dy - inner * 0.4, center.dx + r, center.dy);
+    p.quadraticBezierTo(center.dx + inner * 0.4, center.dy + inner * 0.4, center.dx, center.dy + r);
+    p.quadraticBezierTo(center.dx - inner * 0.4, center.dy + inner * 0.4, center.dx - r, center.dy);
+    p.quadraticBezierTo(center.dx - inner * 0.4, center.dy - inner * 0.4, center.dx, center.dy - r);
+    p.close();
+    return p;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p1 = _starPath(Offset(size.width * 0.43, size.height * 0.47), size.width * 0.42);
+    final p2 = _starPath(Offset(size.width * 0.75, size.height * 0.66), size.width * 0.22);
+
+    if (glow > 0) {
+      canvas.drawPath(
+        p1,
+        Paint()
+          ..color = cAlpha(c2, glow)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, size.width * 0.16),
+      );
+    }
+
+    canvas.drawPath(
+      p1,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [c1, c2],
+        ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)),
+    );
+    canvas.drawPath(
+      p2,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [c2, c1],
+        ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TwinStarsPainter old) => old.c1 != c1 || old.c2 != c2 || old.glow != glow;
+}
+
+// Custom thin nav icons matching Web v3.2 (Library ||\ and Wave ~)
+class ElysionLibraryIcon extends StatelessWidget {
+  final Color color;
+  final double size;
+  const ElysionLibraryIcon({super.key, required this.color, this.size = 21});
+  @override
+  Widget build(BuildContext context) => CustomPaint(size: Size(size, size), painter: _LibIconPainter(color));
+}
+
+class _LibIconPainter extends CustomPainter {
+  final Color color;
+  _LibIconPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Paint()
+      ..color = color
+      ..strokeWidth = 1.9
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(s.width * 0.22, s.height * 0.16), Offset(s.width * 0.22, s.height * 0.84), p);
+    canvas.drawLine(Offset(s.width * 0.46, s.height * 0.16), Offset(s.width * 0.46, s.height * 0.84), p);
+    canvas.drawLine(Offset(s.width * 0.68, s.height * 0.18), Offset(s.width * 0.84, s.height * 0.84), p);
+  }
+  @override
+  bool shouldRepaint(covariant _LibIconPainter old) => old.color != color;
+}
+
+class ElysionWaveIcon extends StatelessWidget {
+  final Color color;
+  final double size;
+  const ElysionWaveIcon({super.key, required this.color, this.size = 22});
+  @override
+  Widget build(BuildContext context) => CustomPaint(size: Size(size, size), painter: _WaveIconPainter(color));
+}
+
+class _WaveIconPainter extends CustomPainter {
+  final Color color;
+  _WaveIconPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    final path = Path()
+      ..moveTo(s.width * 0.08, s.height * 0.54)
+      ..cubicTo(s.width * 0.24, s.height * 0.14, s.width * 0.40, s.height * 0.92, s.width * 0.56, s.height * 0.48)
+      ..cubicTo(s.width * 0.70, s.height * 0.12, s.width * 0.82, s.height * 0.84, s.width * 0.94, s.height * 0.46);
+    canvas.drawPath(path, p);
+  }
+  @override
+  bool shouldRepaint(covariant _WaveIconPainter old) => old.color != color;
+}
+
+// Floating Live Jam reactions overlay
+class FloatingReactionsLayer extends StatelessWidget {
+  final List<FloatingReaction> reactions;
+  const FloatingReactionsLayer({super.key, required this.reactions});
+
+  @override
+  Widget build(BuildContext context) {
+    if (reactions.isEmpty) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: Stack(
+        children: reactions.map((r) => _AnimatedFloatingReaction(key: ValueKey(r.id), reaction: r)).toList(),
+      ),
+    );
+  }
+}
+
+class _AnimatedFloatingReaction extends StatefulWidget {
+  final FloatingReaction reaction;
+  const _AnimatedFloatingReaction({super.key, required this.reaction});
+
+  @override
+  State<_AnimatedFloatingReaction> createState() => _AnimatedFloatingReactionState();
+}
+
+class _AnimatedFloatingReactionState extends State<_AnimatedFloatingReaction> with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2000))..forward();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  IconData _iconFor(String k) {
+    switch (k) {
+      case 'fire': return Icons.local_fire_department_rounded;
+      case 'spark': return Icons.auto_awesome_rounded;
+      case 'star': return Icons.star_rounded;
+      case 'wave': return Icons.graphic_eq_rounded;
+      default: return Icons.favorite_rounded;
+    }
+  }
+
+  Color _colorFor(String k) {
+    switch (k) {
+      case 'fire': return const Color(0xFFF97316);
+      case 'spark': return const Color(0xFFC084FC);
+      case 'star': return const Color(0xFFFACC15);
+      case 'wave': return const Color(0xFF38BDF8);
+      default: return const Color(0xFFEC4899);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sz = MediaQuery.of(context).size;
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) {
+        final t = Curves.easeOutCubic.transform(_c.value);
+        final op = (1.0 - (_c.value > 0.65 ? (_c.value - 0.65) / 0.35 : 0.0)).clamp(0.0, 1.0);
+        final sway = sin(_c.value * pi * 3.0) * 18.0;
+        final x = sz.width * widget.reaction.xFrac + sway;
+        final y = sz.height * (0.76 - t * 0.54);
+        final sc = 0.7 + sin(min(1.0, _c.value * 3.0) * pi * 0.5) * 0.55;
+        return Positioned(
+          left: x - 24,
+          top: y,
+          child: Opacity(
+            opacity: op,
+            child: Transform.scale(
+              scale: sc,
+              child: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: cAlpha(_colorFor(widget.reaction.kind), 0.22),
+                  border: Border.all(color: cAlpha(_colorFor(widget.reaction.kind), 0.6)),
+                ),
+                child: Icon(_iconFor(widget.reaction.kind), color: _colorFor(widget.reaction.kind), size: 26),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class TapScale extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const TapScale({super.key, required this.child, this.onTap});
+
+  @override
+  State<TapScale> createState() => _TapScaleState();
+}
+
+class _TapScaleState extends State<TapScale> {
+  bool _down = false;
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _down = true),
+      onTapUp: (_) => setState(() => _down = false),
+      onTapCancel: () => setState(() => _down = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _down ? 0.92 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutBack,
+        child: widget.child,
       ),
     );
   }

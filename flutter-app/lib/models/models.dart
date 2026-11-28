@@ -2,12 +2,14 @@ const String kSupabaseUrl = 'https://kotaahqgtupoortjpcqx.supabase.co';
 const String kSupabaseKey = 'sb_publishable_pMXNz60PjUxhYk9uuX1AOw_qBDa3IDQ';
 const String kWorkerUrl = 'https://elysion-api.romanace221.workers.dev';
 
+enum TrackSortMode { defaultOrder, newest, title, artist, likedFirst }
+
 class Track {
   final String id;
   final String title;
   final String artist;
   final String sourceRef;
-  final String? rawCoverUrl;
+  String? rawCoverUrl;
   final String addedBy;
   bool likedHe;
   bool likedShe;
@@ -38,7 +40,7 @@ class Track {
   String get coverUrl {
     final c = (rawCoverUrl ?? '').trim();
     if (c.isEmpty) return '';
-    if (c.startsWith('http://') || c.startsWith('https://')) return c;
+    if (c.startsWith('http://') || c.startsWith('https://') || c.startsWith('data:image')) return c;
     return '$kWorkerUrl/cover/$c';
   }
 
@@ -73,7 +75,7 @@ class ElysionPlaylist {
   final String name;
   final String description;
   final String createdBy;
-  final String? coverUrl;
+  String? coverUrl;
 
   ElysionPlaylist({
     required this.id,
@@ -95,8 +97,8 @@ class ElysionPlaylist {
 class UserProfile {
   final String id;
   final String name;
-  final String? avatarUrl;
-  final String? bannerUrl;
+  String? avatarUrl;
+  String? bannerUrl;
   String statusText;
   String? pinnedTrackId;
   final int totalPlays;
@@ -158,4 +160,11 @@ class JamMessage {
   final String text;
   final DateTime ts;
   const JamMessage(this.author, this.text, this.ts);
+}
+
+class FloatingReaction {
+  final int id;
+  final String kind; // 'heart' | 'fire' | 'spark' | 'star' | 'wave'
+  final double xFrac;
+  const FloatingReaction(this.id, this.kind, this.xFrac);
 }

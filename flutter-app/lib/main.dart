@@ -1,4 +1,3 @@
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -9,61 +8,55 @@ import 'theme/elysion_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
     systemNavigationBarColor: Colors.transparent,
     systemNavigationBarIconBrightness: Brightness.light,
   ));
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
-  final audioHandler = await AudioService.init(
-    builder: () => ElysionAudioHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.elysion.native.playback',
-      androidNotificationChannelName: 'Elysion Playback',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: true,
-    ),
-  );
-
-  final ctrl = ElysionAppController(audioHandler);
-  await ctrl.init();
-  runApp(ElysionNativeApp(ctrl: ctrl));
+  final ctrl = ElysionController();
+  ctrl.init();
+  runApp(ElysionApp(ctrl: ctrl));
 }
 
-class ElysionNativeApp extends StatefulWidget {
-  final ElysionAppController ctrl;
-  const ElysionNativeApp({super.key, required this.ctrl});
+class ElysionApp extends StatefulWidget {
+  final ElysionController ctrl;
+  const ElysionApp({super.key, required this.ctrl});
 
   @override
-  State<ElysionNativeApp> createState() => _ElysionNativeAppState();
+  State<ElysionApp> createState() => _ElysionAppState();
 }
 
-class _ElysionNativeAppState extends State<ElysionNativeApp> {
-  bool _splashDone = false;
+class _ElysionAppState extends State<ElysionApp> {
+  bool _showSplash = true;
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: widget.ctrl,
       builder: (_, __) {
-        final pal = widget.ctrl.palette;
+        final p = widget.ctrl.palette;
         return MaterialApp(
           title: 'Elysion',
           debugShowCheckedModeBanner: false,
           theme: ThemeData(
             brightness: Brightness.dark,
             scaffoldBackgroundColor: kBgDark,
-            colorScheme: ColorScheme.dark(primary: pal.c1, secondary: pal.c2, surface: kBgDark),
-            textTheme: GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme),
+            colorScheme: ColorScheme.dark(primary: p.c1, secondary: p.c2, surface: kBgDark),
+            textTheme: GoogleFonts.interTextTheme(ThemeData.dark().textTheme),
             useMaterial3: true,
           ),
-          home: !_splashDone
-              ? ElysionSplashScreen(onDone: () => setState(() => _splashDone = true))
-              : widget.ctrl.activeUser == null
-                  ? AuthScreen(ctrl: widget.ctrl)
-                  : HomeShell(ctrl: widget.ctrl),
+          home: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 420),
+            switchInCurve: Curves.easeOutCubic,
+            child: _showSplash
+                ? ElysionSplash(key: const ValueKey('splash'), onDone: () => setState(() => _showSplash = false))
+                : ((widget.ctrl.currentUser == null || !widget.ctrl.pinVerified)
+                    ? ProfileSelectScreen(key: const ValueKey('auth'), ctrl: widget.ctrl)
+                    : HomeShell(key: const ValueKey('home'), ctrl: widget.ctrl)),
+          ),
         );
       },
     );

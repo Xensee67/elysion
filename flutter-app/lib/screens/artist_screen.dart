@@ -1,167 +1,132 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/audio_controller.dart';
 import '../theme/elysion_theme.dart';
 import '../widgets/elysion_brand.dart';
-import 'player_screen.dart';
 
 class ArtistScreen extends StatelessWidget {
-  final ElysionAppController ctrl;
+  final ElysionController ctrl;
   final String artistName;
-  const ArtistScreen({super.key, required this.ctrl, required this.artistName});
+  final void Function(Track t)? onOpenTrackMenu;
+
+  const ArtistScreen({super.key, required this.ctrl, required this.artistName, this.onOpenTrackMenu});
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: ctrl,
-      builder: (_, __) {
-        final user = ctrl.activeUser ?? 'he';
-        final pal = ctrl.palette;
-        final tracks = ctrl.getArtistTracks(artistName);
-        final matches = tracks.where((t) => t.isMatch).length;
-        final heroImg = tracks.isNotEmpty ? tracks.first.coverUrl : '';
-
-        final topRanked = List<Track>.from(tracks)
-          ..sort((a, b) {
-            final sa = (ctrl.trackStats[a.id]?['plays'] ?? 0) + (a.isMatch ? 3 : (a.isLikedBy(user) ? 1 : 0));
-            final sb = (ctrl.trackStats[b.id]?['plays'] ?? 0) + (b.isMatch ? 3 : (b.isLikedBy(user) ? 1 : 0));
-            return sb.compareTo(sa);
-          });
-        final top5 = topRanked.take(5).toList();
+      builder: (context, _) {
+        final p = ctrl.palette;
+        final user = ctrl.currentUser ?? 'he';
+        final lower = artistName.toLowerCase();
+        final tracks = ctrl.allTracks.where((t) => t.artistsList.any((a) => a.toLowerCase() == lower)).toList();
+        final cover = tracks.firstWhere((t) => t.coverUrl.isNotEmpty, orElse: () => tracks.isNotEmpty ? tracks.first : Track(id: '0', title: '', artist: artistName, sourceRef: '', addedBy: 'he', likedHe: false, likedShe: false, duration: 0)).coverUrl;
+        final mins = ((ctrl.myProfile?.artistSec[artistName] ?? 0) / 60).round();
 
         return Scaffold(
           backgroundColor: kBgDark,
-          body: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 310,
-                  child: Stack(
-                    fit: StackFit.expand,
+          body: AmbientBackdrop(
+            c1: p.c1,
+            c2: p.c2,
+            child: SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                children: [
+                  Row(
                     children: [
-                      if (heroImg.isNotEmpty)
-                        ShaderMask(
-                          shaderCallback: (rect) => const LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [Colors.white, Colors.white, Colors.transparent],
-                            stops: [0.0, 0.55, 1.0],
-                          ).createShader(rect),
-                          blendMode: BlendMode.dstIn,
-                          child: CachedNetworkImage(imageUrl: heroImg, fit: BoxFit.cover),
-                        ),
-                      SafeArea(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              InkWell(
-                                onTap: () => Navigator.of(context).pop(),
-                                borderRadius: BorderRadius.circular(999),
-                                child: Container(
-                                  width: 40, height: 40,
-                                  decoration: BoxDecoration(color: cAlpha(Colors.black, 0.45), shape: BoxShape.circle, border: Border.all(color: cAlpha(Colors.white, 0.16))),
-                                  child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
-                                ),
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('ИСПОЛНИТЕЛЬ', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 2.2, color: cAlpha(Colors.white, 0.72))),
-                                  const SizedBox(height: 4),
-                                  Text(artistName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: Colors.white)),
-                                  const SizedBox(height: 10),
-                                  Wrap(
-                                    spacing: 8,
-                                    children: [
-                                      _statPill('${tracks.length} треков', Colors.white),
-                                      if (matches > 0) _statPill('$matches совп.', pal.c2),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                      TapScale(
+                        onTap: () => Navigator.of(context).pop(),
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(shape: BoxShape.circle, color: cAlpha(Colors.white, 0.08), border: Border.all(color: cAlpha(Colors.white, 0.12))),
+                          child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
                         ),
                       ),
                     ],
                   ),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 120),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: kBgDark, padding: const EdgeInsets.symmetric(vertical: 14), shape: const StadiumBorder()),
-                            onPressed: tracks.isEmpty ? null : () {
-                              ctrl.playTrack(tracks.first, customQueue: tracks, contextLabel: artistName);
-                              Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullPlayerSheet(ctrl: ctrl)));
-                            },
-                            icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                            label: const Text('Слушать', style: TextStyle(fontWeight: FontWeight.w800)),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: cAlpha(Colors.white, 0.18)), padding: const EdgeInsets.symmetric(vertical: 14), shape: const StadiumBorder()),
-                            onPressed: tracks.isEmpty ? null : () {
-                              final sh = List<Track>.from(tracks)..shuffle();
-                              ctrl.playTrack(sh.first, customQueue: sh, contextLabel: 'Микс · $artistName');
-                              Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullPlayerSheet(ctrl: ctrl)));
-                            },
-                            icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                            label: const Text('Микс', style: TextStyle(fontWeight: FontWeight.w700)),
-                          ),
-                        ),
-                      ],
+                  const SizedBox(height: 16),
+                  Center(
+                    child: ElysionAvatar(url: cover, fallbackLetter: artistName.isNotEmpty ? artistName[0] : 'A', size: 112, borderColor: p.c2, borderWidth: 2),
+                  ),
+                  const SizedBox(height: 14),
+                  Center(child: Text(artistName, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800))),
+                  const SizedBox(height: 6),
+                  Center(
+                    child: Text(
+                      '${tracks.length} треков в коллекции${mins > 0 ? ' · $mins мин прослушано' : ''}',
+                      style: const TextStyle(color: Colors.white60, fontSize: 13),
                     ),
-                    if (top5.length >= 2) ...[
-                      const SizedBox(height: 24),
-                      const Text('Топ треков', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
-                      const SizedBox(height: 10),
-                      for (int i = 0; i < top5.length; i++) ...[
-                        TrackRowTile(
-                          track: top5[i], activeUser: user, isPlaying: ctrl.currentTrack?.id == top5[i].id, accentColor: pal.c2, rankNumber: i + 1,
-                          onTap: () => ctrl.playTrack(top5[i], customQueue: top5, contextLabel: 'Топ · $artistName'),
-                          onLike: () => ctrl.toggleLike(top5[i]),
-                          onMore: () => showTrackOptionsSheet(context, ctrl, top5[i]),
+                  ),
+                  const SizedBox(height: 18),
+                  if (tracks.isNotEmpty)
+                    Center(
+                      child: TapScale(
+                        onTap: () { ctrl.haptic(); ctrl.playFromList(tracks, 0, source: artistName); },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 12),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(colors: [p.c1, p.c2]),
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
+                              SizedBox(width: 6),
+                              Text('Слушать всё', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14)),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                      ],
-                    ],
-                    const SizedBox(height: 18),
-                    const Text('Все треки', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
-                    const SizedBox(height: 10),
-                    for (final t in tracks) ...[
-                      TrackRowTile(
-                        track: t, activeUser: user, isPlaying: ctrl.currentTrack?.id == t.id, accentColor: pal.c2,
-                        onTap: () => ctrl.playTrack(t, customQueue: tracks, contextLabel: artistName),
-                        onLike: () => ctrl.toggleLike(t),
-                        onMore: () => showTrackOptionsSheet(context, ctrl, t),
                       ),
-                      const SizedBox(height: 8),
-                    ],
-                  ]),
-                ),
+                    ),
+                  const SizedBox(height: 22),
+                  ...tracks.asMap().entries.map((entry) {
+                    final i = entry.key;
+                    final t = entry.value;
+                    final playing = ctrl.currentTrack?.id == t.id;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: TapScale(
+                        onTap: () => ctrl.playFromList(tracks, i, source: artistName),
+                        child: GlassCard(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          radius: 18,
+                          borderColor: playing ? cAlpha(p.c2, 0.55) : null,
+                          child: Row(
+                            children: [
+                              ElysionCover(url: t.coverUrl, size: 48, radius: 11),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: playing ? p.c2 : Colors.white, fontWeight: FontWeight.w700, fontSize: 14.5)),
+                                    Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: () => ctrl.toggleLike(t),
+                                icon: Icon(t.isLikedBy(user) ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: t.isLikedBy(user) ? const Color(0xFFEC4899) : Colors.white38, size: 20),
+                              ),
+                              if (onOpenTrackMenu != null)
+                                IconButton(
+                                  onPressed: () => onOpenTrackMenu!(t),
+                                  icon: const Icon(Icons.more_vert_rounded, color: Colors.white54, size: 19),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
     );
   }
-
-  Widget _statPill(String text, Color textColor) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(color: cAlpha(Colors.black, 0.45), borderRadius: BorderRadius.circular(999), border: Border.all(color: cAlpha(Colors.white, 0.16))),
-        child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textColor)),
-      );
 }
