@@ -1,0 +1,50 @@
+name: Build Elysion Native Flutter APK (OnePlus 15)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'flutter-app/**'
+      - '.github/workflows/build-flutter-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build-flutter-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Android scaffold & apply Elysion Native patch
+        working-directory: flutter-app
+        run: |
+          flutter create --org com.elysion --project-name elysion_native --platforms android .
+          python3 setup_android_flutter.py
+
+      - name: Fetch dependencies & analyze Dart code
+        working-directory: flutter-app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build Elysion Native v1.0 Release APK
+        working-directory: flutter-app
+        run: flutter build apk --release
+
+      - name: Upload Elysion Native v1.0 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Elysion-Native-v1.0-OnePlus15-APK
+          path: flutter-app/build/app/outputs/flutter-apk/app-release.apk
