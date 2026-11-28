@@ -59,14 +59,14 @@ void main() {
       q.x += 0.38 / fi * sin(fi * 2.05 * q.y + t * (0.46 + fi * 0.06) + fi * 1.35);
       q.y += 0.38 / fi * cos(fi * 1.85 * q.x - t * (0.40 + fi * 0.06) + fi * 2.05);
     }
-    float fold1 = 0.5 + 0.5 * sin(q.x * 2.35 + q.y * 1.75);
-    float fold2 = 0.5 + 0.5 * cos(q.x * 1.65 - q.y * 2.25 + t * 0.30);
-    float ridge = pow(fold1 * 0.60 + fold2 * 0.40, 1.8);
-    float sheen = pow(fold1 * fold2, 3.0);
-    vec3 silk = mix(c3 * 0.28, c1 * 0.96, smoothstep(0.14, 0.84, fold2));
-    silk = mix(silk, c2 * 1.12, smoothstep(0.26, 0.90, ridge));
-    silk += (c2 * 0.55 + vec3(0.32)) * sheen * (0.38 + e * 0.40);
-    col = mix(bg, silk, 0.92);
+    float fold1 = 0.5 + 0.5 * sin(q.x * 2.55 + q.y * 1.85);
+    float fold2 = 0.5 + 0.5 * cos(q.x * 1.75 - q.y * 2.45 + t * 0.32);
+    float ridge = pow(fold1 * 0.62 + fold2 * 0.38, 2.05);
+    float sheen = pow(fold1 * fold2, 3.2);
+    vec3 silk = mix(c3 * 0.18, c1 * 1.06, smoothstep(0.12, 0.82, fold2));
+    silk = mix(silk, c2 * 1.24, smoothstep(0.22, 0.88, ridge));
+    silk += (c2 * 0.62 + vec3(0.38)) * sheen * (0.46 + e * 0.45);
+    col = mix(bg, silk, 0.95);
   } else if (u_style < 1.5) {
     // 1: Aurora (vertical rising curtains)
     float cur1 = auroraCurtain(p, t, -0.22, 1.7, 0.48, 7.2, 0.0);

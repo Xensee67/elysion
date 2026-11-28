@@ -313,4 +313,10 @@ class ElysionApi {
     return null;
   }
 
+
+  static Future<void> deletePlaylist(String playlistId) async {
+    await http.delete(Uri.parse('$kSupabaseUrl/rest/v1/playlist_tracks?playlist_id=eq.$playlistId'), headers: _headers);
+    await http.delete(Uri.parse('$kSupabaseUrl/rest/v1/playlists?id=eq.$playlistId'), headers: _headers);
+  }
+
 }

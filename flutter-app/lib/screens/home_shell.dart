@@ -32,6 +32,86 @@ class _HomeShellState extends State<HomeShell> {
   double _miniSwipeDx = 0.0;
   double _waveSwipeDx = 0.0;
   DateTime _lastBackPress = DateTime.fromMillisecondsSinceEpoch(0);
+  final List<Widget> _subStack = [];
+  String? _jamBannerTitle;
+  String? _jamBannerSub;
+
+  void _pushSub(Widget screen) => setState(() => _subStack.add(screen));
+  void _popSub() {
+    if (_subStack.isNotEmpty) setState(() => _subStack.removeLast());
+  }
+
+  void _openArtistSub(String name) => _pushSub(ArtistScreen(
+        ctrl: widget.ctrl,
+        artistName: name,
+        onBack: _popSub,
+        onOpenTrackMenu: _openTrackMenu,
+        onOpenPlaylist: (pl) => _openPlaylistSub(pl.name, widget.ctrl.tracksForPlaylist(pl), playlist: pl),
+      ));
+
+  void _openPlaylistSub(String title, List<Track> tracks, {ElysionPlaylist? playlist}) => _pushSub(PlaylistScreen(
+        ctrl: widget.ctrl,
+        title: title,
+        tracks: tracks,
+        playlist: playlist,
+        onBack: _popSub,
+        onOpenTrackMenu: _openTrackMenu,
+      ));
+
+  void _openCoupleSub() => _pushSub(CoupleHubScreen(ctrl: widget.ctrl, onBack: _popSub));
+
+  void _openPartnerSub() => _pushSub(PartnerProfileScreen(
+        ctrl: widget.ctrl,
+        onBack: _popSub,
+        onOpenTrackMenu: _openTrackMenu,
+        onOpenTrackList: (t, l) => _openPlaylistSub(t, l),
+        onOpenArtist: _openArtistSub,
+        onOpenCouple: _openCoupleSub,
+      ));
+
+  void _openSettingsSub() => _pushSub(SettingsScreen(ctrl: widget.ctrl, onBack: _popSub));
+
+  void _showPinPickerSheet() {
+    final ctrl = widget.ctrl;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xF6140F17),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.70,
+        builder: (_, sc) => Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 16, 18, 10),
+              child: Align(alignment: Alignment.centerLeft, child: Text('Выбрать закреплённый трек', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
+            ),
+            Expanded(
+              child: ListView.builder(
+                controller: sc,
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+                itemCount: ctrl.allTracks.length,
+                itemBuilder: (_, i) {
+                  final t = ctrl.allTracks[i];
+                  return ListTile(
+                    leading: ElysionCover(url: t.coverUrl, size: 44, radius: 10),
+                    title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                    subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      ctrl.pinTrack(t);
+                      _toast('«${t.title}» закреплён в профиле');
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -41,9 +121,14 @@ class _HomeShellState extends State<HomeShell> {
     };
     widget.ctrl.onRequestOpenLikes = () {
       if (!mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => PlaylistScreen(ctrl: widget.ctrl, title: 'Мне нравится', tracks: widget.ctrl.likedTracks, onOpenTrackMenu: _openTrackMenu),
-      ));
+      _openPlaylistSub('Мне нравится', widget.ctrl.likedTracks);
+    };
+    widget.ctrl.onJamBanner = (title, sub) {
+      if (!mounted || _tab == 3) return;
+      setState(() { _jamBannerTitle = title; _jamBannerSub = sub; });
+      Future.delayed(const Duration(seconds: 4), () {
+        if (mounted && _jamBannerTitle == title) setState(() { _jamBannerTitle = null; _jamBannerSub = null; });
+      });
     };
   }
 
@@ -80,8 +165,8 @@ class _HomeShellState extends State<HomeShell> {
       transitionsBuilder: (_, anim, __, child) {
         final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
         return SlideTransition(
-          position: Tween<Offset>(begin: const Offset(0, 0.14), end: Offset.zero).animate(curved),
-          child: FadeTransition(opacity: curved, child: child),
+          position: Tween<Offset>(begin: const Offset(0, 1.0), end: Offset.zero).animate(curved),
+          child: child,
         );
       },
     ));
@@ -91,7 +176,7 @@ class _HomeShellState extends State<HomeShell> {
     final artists = t.artistsList;
     if (artists.length <= 1) {
       final a = artists.isNotEmpty ? artists.first : t.artist;
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(ctrl: widget.ctrl, artistName: a, onOpenTrackMenu: _openTrackMenu)));
+      _openArtistSub(a);
       return;
     }
     showModalBottomSheet(
@@ -112,7 +197,7 @@ class _HomeShellState extends State<HomeShell> {
                     title: Text(a, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
                     onTap: () {
                       Navigator.pop(ctx);
-                      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(ctrl: widget.ctrl, artistName: a, onOpenTrackMenu: _openTrackMenu)));
+                      _openArtistSub(a);
                     },
                   )),
             ],
@@ -534,9 +619,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _showHistorySheet() {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => PlaylistScreen(ctrl: widget.ctrl, title: 'История прослушиваний', tracks: widget.ctrl.historyTracks, onOpenTrackMenu: _openTrackMenu),
-    ));
+    _openPlaylistSub('История прослушиваний', widget.ctrl.historyTracks);
   }
 
   void _showEditStatusDialog() {
@@ -586,6 +669,10 @@ class _HomeShellState extends State<HomeShell> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_subStack.isNotEmpty) {
+          _popSub();
+          return;
+        }
         if (_selectMode) {
           setState(() { _selectMode = false; _selectedTrackIds.clear(); });
           return;
@@ -624,6 +711,46 @@ class _HomeShellState extends State<HomeShell> {
                     child: _buildCurrentTab(ctrl, p),
                   ),
                 ),
+
+                if (_subStack.isNotEmpty) Positioned.fill(child: _subStack.last),
+
+                if (_jamBannerTitle != null)
+                  Positioned(
+                    top: MediaQuery.of(context).padding.top + 8,
+                    left: 16,
+                    right: 16,
+                    child: TapScale(
+                      onTap: () {
+                        setState(() { _subStack.clear(); _tab = 3; _jamBannerTitle = null; });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xF21B1422),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: cAlpha(p.c2, 0.55)),
+                          boxShadow: [BoxShadow(color: cAlpha(Colors.black, 0.45), blurRadius: 18)],
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.headphones_rounded, color: p.c2, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(_jamBannerTitle!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13.5)),
+                                  if ((_jamBannerSub ?? '').isNotEmpty)
+                                    Text(_jamBannerSub!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
 
                 FloatingReactionsLayer(reactions: ctrl.floatingReactions),
 
@@ -748,50 +875,38 @@ class _HomeShellState extends State<HomeShell> {
           subtitle: '${plTracks.length} треков',
           singleCoverUrl: pl.coverUrl,
           mosaicUrls: plTracks.map((t) => t.coverUrl).toList(),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => PlaylistScreen(ctrl: ctrl, title: pl.name, tracks: plTracks, playlist: pl, onOpenTrackMenu: _openTrackMenu),
-          )),
+          onTap: () => _openPlaylistSub(pl.name, plTracks, playlist: pl),
         );
       }),
       PlaylistMosaicCard(
         title: 'Наши совпадения',
         subtitle: '${ctrl.matchedTracks.length} треков',
         mosaicUrls: ctrl.matchedTracks.map((t) => t.coverUrl).toList(),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Наши совпадения', tracks: ctrl.matchedTracks, onOpenTrackMenu: _openTrackMenu),
-        )),
+        onTap: () => _openPlaylistSub('Наши совпадения', ctrl.matchedTracks),
       ),
       PlaylistMosaicCard(
         title: 'На репите',
         subtitle: '${ctrl.onRepeatTracks.length} треков',
         mosaicUrls: ctrl.onRepeatTracks.map((t) => t.coverUrl).toList(),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'На репите', tracks: ctrl.onRepeatTracks, onOpenTrackMenu: _openTrackMenu),
-        )),
+        onTap: () => _openPlaylistSub('На репите', ctrl.onRepeatTracks),
       ),
       PlaylistMosaicCard(
         title: 'Вкус $pGen',
         subtitle: '${ctrl.partnerDiscoveryTracks.length} открытий',
         mosaicUrls: ctrl.partnerDiscoveryTracks.map((t) => t.coverUrl).toList(),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Вкус $pGen', tracks: ctrl.partnerDiscoveryTracks, onOpenTrackMenu: _openTrackMenu),
-        )),
+        onTap: () => _openPlaylistSub('Вкус $pGen', ctrl.partnerDiscoveryTracks),
       ),
       PlaylistMosaicCard(
         title: 'Давно не слушали',
         subtitle: '${ctrl.forgottenTracks.length} треков',
         mosaicUrls: ctrl.forgottenTracks.map((t) => t.coverUrl).toList(),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Давно не слушали', tracks: ctrl.forgottenTracks, onOpenTrackMenu: _openTrackMenu),
-        )),
+        onTap: () => _openPlaylistSub('Давно не слушали', ctrl.forgottenTracks),
       ),
       PlaylistMosaicCard(
         title: 'Вся коллекция',
         subtitle: '${ctrl.allTracks.length} треков',
         mosaicUrls: ctrl.allTracks.map((t) => t.coverUrl).toList(),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Вся коллекция', tracks: ctrl.allTracks, onOpenTrackMenu: _openTrackMenu),
-        )),
+        onTap: () => _openPlaylistSub('Вся коллекция', ctrl.allTracks),
       ),
     ];
 
@@ -993,7 +1108,15 @@ class _HomeShellState extends State<HomeShell> {
                                           children: [
                                             Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: playing ? p.c2 : Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
                                             const SizedBox(height: 2),
-                                            Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12.5)),
+                                            Row(
+                                              children: [
+                                                Flexible(child: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12.5))),
+                                                if ((t.noteText ?? '').trim().isNotEmpty) ...[
+                                                  const SizedBox(width: 6),
+                                                  Icon(Icons.auto_awesome_rounded, color: p.c2, size: 12),
+                                                ],
+                                              ],
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -1089,7 +1212,7 @@ class _HomeShellState extends State<HomeShell> {
               onChanged: (v) => setState(() => _query = v),
               onSubmitted: (v) => ctrl.addRecentSearch(v),
               decoration: InputDecoration(
-                hintText: 'Треки, исполнители...',
+                hintText: 'Треки, исполнители, плейлисты...',
                 hintStyle: const TextStyle(color: Colors.white38),
                 prefixIcon: const Icon(Icons.search_rounded, color: Colors.white54),
                 suffixIcon: _query.isNotEmpty
@@ -1117,7 +1240,7 @@ class _HomeShellState extends State<HomeShell> {
                   itemBuilder: (_, i) {
                     final a = artists[i];
                     return TapScale(
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(ctrl: ctrl, artistName: a.name, onOpenTrackMenu: _openTrackMenu))),
+                      onTap: () => _openArtistSub(a.name),
                       child: SizedBox(
                         width: 78,
                         child: Column(
@@ -1164,7 +1287,40 @@ class _HomeShellState extends State<HomeShell> {
                       .toList(),
                 ),
             ] else ...[
-              if (filtered.isEmpty)
+              if (ctrl.playlists.where((pl) => pl.name.toLowerCase().contains(q)).isNotEmpty) ...[
+                const Text('ПЛЕЙЛИСТЫ', style: TextStyle(color: Colors.white54, fontSize: 11.5, letterSpacing: 1.2, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                ...ctrl.playlists.where((pl) => pl.name.toLowerCase().contains(q)).map((pl) {
+                  final plTracks = ctrl.tracksForPlaylist(pl);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: TapScale(
+                      onTap: () => _openPlaylistSub(pl.name, plTracks, playlist: pl),
+                      child: GlassCard(
+                        padding: const EdgeInsets.all(10),
+                        radius: 16,
+                        child: Row(
+                          children: [
+                            ElysionImage(url: pl.coverUrl, width: 46, height: 46, radius: 10),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(pl.name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                  Text('${plTracks.length} треков', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                const SizedBox(height: 14),
+              ],
+              if (filtered.isEmpty && ctrl.playlists.where((pl) => pl.name.toLowerCase().contains(q)).isEmpty)
                 const Padding(padding: EdgeInsets.only(top: 40), child: Center(child: Text('Ничего не найдено', style: TextStyle(color: Colors.white54))))
               else
                 ...filtered.asMap().entries.map((entry) {
@@ -1275,7 +1431,8 @@ class _HomeShellState extends State<HomeShell> {
                   },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
-                    transform: Matrix4.translationValues(_waveSwipeDx * 0.55, 0, 0),
+                    transform: Matrix4.identity()..translate(_waveSwipeDx * 0.70, (_waveSwipeDx.abs() * 0.08))..rotateZ(_waveSwipeDx * 0.0018),
+                    transformAlignment: Alignment.center,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(26),
                       boxShadow: [BoxShadow(color: cAlpha(Colors.black, 0.45), blurRadius: 34, offset: const Offset(0, 16))],
@@ -1579,6 +1736,33 @@ class _HomeShellState extends State<HomeShell> {
               ],
             ),
             const SizedBox(height: 16),
+            if (ctrl.jamConnected && ctrl.currentTrack != null) ...[
+              GlassCard(
+                padding: const EdgeInsets.all(12),
+                borderColor: cAlpha(const Color(0xFF34D399), 0.35),
+                child: Row(
+                  children: [
+                    ElysionCover(url: ctrl.currentTrack!.coverUrl, size: 48, radius: 11),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('СЕЙЧАС В ЭФИРЕ', style: TextStyle(color: Color(0xFF34D399), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
+                          Text(ctrl.currentTrack!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                          Text(ctrl.currentTrack!.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: ctrl.togglePlay,
+                      icon: Icon(ctrl.player.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded, color: Colors.white, size: 34),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
             GlassCard(
               padding: const EdgeInsets.all(14),
               child: Row(
@@ -1808,9 +1992,9 @@ class _HomeShellState extends State<HomeShell> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      _bannerCircleBtn(Icons.people_outline_rounded, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CoupleHubScreen(ctrl: ctrl)))),
+                      _bannerCircleBtn(Icons.people_outline_rounded, () => _openCoupleSub()),
                       const SizedBox(width: 10),
-                      _bannerCircleBtn(Icons.settings_outlined, () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SettingsScreen(ctrl: ctrl)))),
+                      _bannerCircleBtn(Icons.settings_outlined, () => _openSettingsSub()),
                     ],
                   ),
                 ),
@@ -1871,9 +2055,7 @@ class _HomeShellState extends State<HomeShell> {
                       children: [
                         Expanded(
                           child: TapScale(
-                            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Мне нравится', tracks: likes, onOpenTrackMenu: _openTrackMenu),
-                            )),
+                            onTap: () => _openPlaylistSub('Мне нравится', likes),
                             child: Container(
                               height: 158,
                               padding: const EdgeInsets.all(16),
@@ -1911,9 +2093,7 @@ class _HomeShellState extends State<HomeShell> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: TapScale(
-                            onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => PartnerProfileScreen(ctrl: ctrl, onOpenTrackMenu: _openTrackMenu),
-                            )),
+                            onTap: () => _openPartnerSub(),
                             child: GlassCard(
                               padding: const EdgeInsets.all(16),
                               radius: 24,
@@ -1950,7 +2130,16 @@ class _HomeShellState extends State<HomeShell> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('✦ ЗАКРЕПЛЁННЫЙ ТРЕК', style: TextStyle(color: p.c2, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.9)),
+                                    Row(
+                                      children: [
+                                        Text('✦ ЗАКРЕПЛЁННЫЙ ТРЕК', style: TextStyle(color: p.c2, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.9)),
+                                        const SizedBox(width: 6),
+                                        GestureDetector(
+                                          onTap: _showPinPickerSheet,
+                                          child: const Icon(Icons.edit_outlined, color: Colors.white54, size: 13),
+                                        ),
+                                      ],
+                                    ),
                                     const SizedBox(height: 2),
                                     Text(pinned.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15.5)),
                                     Text(pinned.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12.5)),
@@ -1991,7 +2180,7 @@ class _HomeShellState extends State<HomeShell> {
                                 ? const Color(0xFFFACC15)
                                 : (i == 1 ? const Color(0xFFE2E8F0) : (i == 2 ? const Color(0xFFD97706) : cAlpha(Colors.white, 0.16)));
                             return TapScale(
-                              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(ctrl: ctrl, artistName: a.name, onOpenTrackMenu: _openTrackMenu))),
+                              onTap: () => _openArtistSub(a.name),
                               child: SizedBox(
                                 width: 86,
                                 child: Column(
@@ -2095,7 +2284,7 @@ class _HomeShellState extends State<HomeShell> {
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                 child: Row(
                   children: [
-                    Hero(tag: 'elysion_cover', child: ElysionCover(url: t.coverUrl, size: 46, radius: 12)),
+                    ElysionCover(url: t.coverUrl, size: 46, radius: 12),
                     const SizedBox(width: 11),
                     Expanded(
                       child: Column(
@@ -2195,7 +2384,7 @@ class _HomeShellState extends State<HomeShell> {
                     return Expanded(
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () { ctrl.haptic(); setState(() => _tab = i); },
+                        onTap: () { ctrl.haptic(); setState(() { _subStack.clear(); _tab = i; }); },
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: Column(

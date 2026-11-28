@@ -7,7 +7,8 @@ import 'playlist_screen.dart';
 
 class CoupleHubScreen extends StatelessWidget {
   final ElysionController ctrl;
-  const CoupleHubScreen({super.key, required this.ctrl});
+  final VoidCallback? onBack;
+  const CoupleHubScreen({super.key, required this.ctrl, this.onBack});
 
   @override
   Widget build(BuildContext context) {
@@ -40,12 +41,12 @@ class CoupleHubScreen extends StatelessWidget {
             c2: p.c2,
             child: SafeArea(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 44),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 180),
                 children: [
                   Row(
                     children: [
                       TapScale(
-                        onTap: () => Navigator.of(context).pop(),
+                        onTap: () => onBack != null ? onBack!() : Navigator.of(context).pop(),
                         child: Container(
                           width: 42,
                           height: 42,
@@ -408,8 +409,12 @@ class _CoupleWrappedScreenState extends State<CoupleWrappedScreen> {
 
 class PartnerProfileScreen extends StatelessWidget {
   final ElysionController ctrl;
+  final VoidCallback? onBack;
   final void Function(Track t)? onOpenTrackMenu;
-  const PartnerProfileScreen({super.key, required this.ctrl, this.onOpenTrackMenu});
+  final void Function(String title, List<Track> tracks)? onOpenTrackList;
+  final void Function(String artistName)? onOpenArtist;
+  final VoidCallback? onOpenCouple;
+  const PartnerProfileScreen({super.key, required this.ctrl, this.onBack, this.onOpenTrackMenu, this.onOpenTrackList, this.onOpenArtist, this.onOpenCouple});
 
   @override
   Widget build(BuildContext context) {
@@ -432,7 +437,7 @@ class PartnerProfileScreen extends StatelessWidget {
             c1: p.c1,
             c2: p.c2,
             child: ListView(
-              padding: const EdgeInsets.only(bottom: 44),
+              padding: const EdgeInsets.only(bottom: 185),
               children: [
                 SizedBox(
                   height: 250,
@@ -459,7 +464,7 @@ class PartnerProfileScreen extends StatelessWidget {
                           child: Align(
                             alignment: Alignment.topLeft,
                             child: TapScale(
-                              onTap: () => Navigator.of(context).pop(),
+                              onTap: () => onBack != null ? onBack!() : Navigator.of(context).pop(),
                               child: Container(
                                 width: 42,
                                 height: 42,
@@ -547,7 +552,7 @@ class PartnerProfileScreen extends StatelessWidget {
                         children: [
                           Expanded(
                             child: TapScale(
-                              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Лайки $pGen', tracks: likes, onOpenTrackMenu: onOpenTrackMenu))),
+                              onTap: () => onOpenTrackList != null ? onOpenTrackList!('Лайки $pGen', likes) : Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Лайки $pGen', tracks: likes, onOpenTrackMenu: onOpenTrackMenu))),
                               child: GlassCard(
                                 padding: const EdgeInsets.all(16),
                                 child: Column(
@@ -564,7 +569,7 @@ class PartnerProfileScreen extends StatelessWidget {
                           const SizedBox(width: 12),
                           Expanded(
                             child: TapScale(
-                              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CoupleHubScreen(ctrl: ctrl))),
+                              onTap: () => onOpenCouple != null ? onOpenCouple!() : Navigator.of(context).push(MaterialPageRoute(builder: (_) => CoupleHubScreen(ctrl: ctrl))),
                               child: Container(
                                 padding: const EdgeInsets.all(16),
                                 decoration: BoxDecoration(gradient: LinearGradient(colors: [p.c1, p.c2]), borderRadius: BorderRadius.circular(22)),
@@ -580,6 +585,33 @@ class PartnerProfileScreen extends StatelessWidget {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 22),
+                      Text('Любимые исполнители $pGen', style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 112,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: ctrl.topArtists.take(8).length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 14),
+                          itemBuilder: (_, i) {
+                            final a = ctrl.topArtists[i];
+                            return TapScale(
+                              onTap: () => onOpenArtist?.call(a.name),
+                              child: SizedBox(
+                                width: 82,
+                                child: Column(
+                                  children: [
+                                    ElysionAvatar(url: a.coverUrl, fallbackLetter: a.name[0], size: 74, borderColor: cAlpha(p.c2, 0.5)),
+                                    const SizedBox(height: 6),
+                                    Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ],
                   ),

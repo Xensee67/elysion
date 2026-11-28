@@ -10,6 +10,7 @@ class PlaylistScreen extends StatelessWidget {
   final String title;
   final List<Track> tracks;
   final ElysionPlaylist? playlist;
+  final VoidCallback? onBack;
   final void Function(Track t)? onOpenTrackMenu;
 
   const PlaylistScreen({
@@ -18,8 +19,69 @@ class PlaylistScreen extends StatelessWidget {
     required this.title,
     required this.tracks,
     this.playlist,
+    this.onBack,
     this.onOpenTrackMenu,
   });
+
+  void _openAddTracksSheet(BuildContext context) {
+    final pl = playlist;
+    if (pl == null) return;
+    final existing = (ctrl.playlistTrackIds[pl.id] ?? []).toSet();
+    final candidates = ctrl.allTracks.where((t) => !existing.contains(t.id)).toList();
+    final picked = <String>{};
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xF6140F17),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (_, setS) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.72,
+          builder: (_, sc) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 14, 10),
+                child: Row(
+                  children: [
+                    const Expanded(child: Text('Добавить треки в плейлист', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
+                    TextButton(
+                      onPressed: picked.isEmpty
+                          ? null
+                          : () async {
+                              Navigator.pop(ctx);
+                              await ctrl.addTracksToExistingPlaylist(pl.id, picked.toList());
+                            },
+                      child: Text('Добавить (${picked.length})', style: TextStyle(color: ctrl.palette.c2, fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  controller: sc,
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+                  itemCount: candidates.length,
+                  itemBuilder: (_, i) {
+                    final t = candidates[i];
+                    final sel = picked.contains(t.id);
+                    return ListTile(
+                      leading: ElysionCover(url: t.coverUrl, size: 42, radius: 10),
+                      title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                      subtitle: Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                      trailing: Icon(sel ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded, color: sel ? ctrl.palette.c2 : Colors.white38),
+                      onTap: () => setS(() { if (sel) { picked.remove(t.id); } else { picked.add(t.id); } }),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   void _openPlaylistEditor(BuildContext context) {
     final pl = playlist;
@@ -51,11 +113,7 @@ class PlaylistScreen extends StatelessWidget {
                   child: Container(
                     height: 110,
                     width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: cAlpha(Colors.white, 0.08),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: cAlpha(Colors.white, 0.14)),
-                    ),
+                    decoration: BoxDecoration(color: cAlpha(Colors.white, 0.08), borderRadius: BorderRadius.circular(18), border: Border.all(color: cAlpha(Colors.white, 0.14))),
                     clipBehavior: Clip.antiAlias,
                     child: (newCover ?? '').isNotEmpty
                         ? ElysionImage(url: newCover, fit: BoxFit.cover)
@@ -73,25 +131,23 @@ class PlaylistScreen extends StatelessWidget {
                 TextField(
                   controller: nameTc,
                   style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Название',
-                    hintStyle: const TextStyle(color: Colors.white38),
-                    filled: true,
-                    fillColor: cAlpha(Colors.white, 0.08),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-                  ),
+                  decoration: InputDecoration(hintText: 'Название', hintStyle: const TextStyle(color: Colors.white38), filled: true, fillColor: cAlpha(Colors.white, 0.08), border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none)),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: descTc,
                   style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Описание',
-                    hintStyle: const TextStyle(color: Colors.white38),
-                    filled: true,
-                    fillColor: cAlpha(Colors.white, 0.08),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-                  ),
+                  decoration: InputDecoration(hintText: 'Описание', hintStyle: const TextStyle(color: Colors.white38), filled: true, fillColor: cAlpha(Colors.white, 0.08), border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none)),
+                ),
+                const SizedBox(height: 14),
+                TextButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await ctrl.deletePlaylistFromLibrary(pl);
+                    if (onBack != null) onBack!();
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                  label: const Text('Удалить плейлист', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700)),
                 ),
               ],
             ),
@@ -129,6 +185,7 @@ class PlaylistScreen extends StatelessWidget {
             c1: p.c1,
             c2: p.c2,
             child: SafeArea(
+              bottom: false,
               child: Column(
                 children: [
                   Padding(
@@ -136,7 +193,7 @@ class PlaylistScreen extends StatelessWidget {
                     child: Row(
                       children: [
                         TapScale(
-                          onTap: () => Navigator.of(context).pop(),
+                          onTap: () => onBack != null ? onBack!() : Navigator.of(context).pop(),
                           child: Container(
                             width: 42,
                             height: 42,
@@ -154,12 +211,24 @@ class PlaylistScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (playlist != null)
+                        if (list.isNotEmpty)
+                          IconButton(
+                            tooltip: 'Скачать весь плейлист офлайн',
+                            onPressed: () => ctrl.cachePlaylistOffline(list),
+                            icon: const Icon(Icons.download_for_offline_outlined, color: Colors.white70, size: 22),
+                          ),
+                        if (playlist != null) ...[
+                          IconButton(
+                            tooltip: 'Добавить треки',
+                            onPressed: () => _openAddTracksSheet(context),
+                            icon: const Icon(Icons.playlist_add_rounded, color: Colors.white70, size: 23),
+                          ),
                           IconButton(
                             tooltip: 'Редактировать плейлист',
                             onPressed: () => _openPlaylistEditor(context),
-                            icon: const Icon(Icons.edit_outlined, color: Colors.white70, size: 21),
+                            icon: const Icon(Icons.edit_outlined, color: Colors.white70, size: 20),
                           ),
+                        ],
                         if (list.isNotEmpty)
                           TapScale(
                             onTap: () {
@@ -177,21 +246,27 @@ class PlaylistScreen extends StatelessWidget {
                     ),
                   ),
 
-                  // Clean cover banner WITHOUT duplicate text overlay
+                  if (ctrl.offlineBatchStatus.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(ctrl.offlineBatchStatus, style: TextStyle(color: p.c2, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+
                   if (hasCover || mosaic.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: SizedBox(
-                          height: 130,
+                          height: 126,
                           width: double.infinity,
                           child: hasCover
                               ? ElysionImage(url: playlist!.coverUrl, fit: BoxFit.cover)
                               : (mosaic.length >= 4
-                                  ? Row(
-                                      children: mosaic.map((u) => Expanded(child: ElysionImage(url: u, height: 130, fit: BoxFit.cover))).toList(),
-                                    )
+                                  ? Row(children: mosaic.map((u) => Expanded(child: ElysionImage(url: u, height: 126, fit: BoxFit.cover))).toList())
                                   : ElysionImage(url: mosaic.first, fit: BoxFit.cover)),
                         ),
                       ),
@@ -201,7 +276,7 @@ class PlaylistScreen extends StatelessWidget {
                     child: list.isEmpty
                         ? const Center(child: Text('Пока пусто', style: TextStyle(color: Colors.white54)))
                         : ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 180),
                             itemCount: list.length,
                             itemBuilder: (_, i) {
                               final t = list[i];
@@ -239,10 +314,7 @@ class PlaylistScreen extends StatelessWidget {
                                             icon: const Icon(Icons.remove_circle_outline_rounded, color: Colors.white38, size: 19),
                                           ),
                                         if (onOpenTrackMenu != null)
-                                          IconButton(
-                                            onPressed: () => onOpenTrackMenu!(t),
-                                            icon: const Icon(Icons.more_vert_rounded, color: Colors.white54, size: 20),
-                                          ),
+                                          IconButton(onPressed: () => onOpenTrackMenu!(t), icon: const Icon(Icons.more_vert_rounded, color: Colors.white54, size: 20)),
                                       ],
                                     ),
                                   ),

@@ -20,16 +20,19 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
   bool _showLyrics = false;
   bool _showQueue = false;
   double _dragDownOffset = 0.0;
-  double _coverSwipeDx = 0.0;
   double _tiltX = 0.0;
   double _tiltY = 0.0;
   StreamSubscription<List<double>>? _tiltSub;
   String? _lastTrackId;
 
+  late PageController _coverPager;
+  bool _syncingPager = false;
+
   late final AnimationController _heartAnim;
   bool _showHeartBurst = false;
 
   final ScrollController _lyricsScroll = ScrollController();
+  List<GlobalKey> _lineKeys = [];
   bool _manualLyricsScroll = false;
   DateTime _lastManualScroll = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastActiveLine = -1;
@@ -39,6 +42,9 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
     super.initState();
     _heartAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 620));
     _lastTrackId = widget.ctrl.currentTrack?.id;
+    final startIdx = widget.ctrl.currentIndex.clamp(0, widget.ctrl.queue.isEmpty ? 0 : widget.ctrl.queue.length - 1);
+    _coverPager = PageController(initialPage: startIdx, viewportFraction: 0.90);
+
     if (widget.ctrl.keepScreenOn) NativeBridge.setKeepScreenOn(true);
     if (widget.ctrl.autoOpenLyrics) {
       _showLyrics = true;
@@ -57,6 +63,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
   void dispose() {
     _tiltSub?.cancel();
     _heartAnim.dispose();
+    _coverPager.dispose();
     if (widget.ctrl.keepScreenOn) NativeBridge.setKeepScreenOn(false);
     _lyricsScroll.dispose();
     super.dispose();
@@ -115,6 +122,18 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
                   _chip('Мягкий бас', ctrl.eqPreset == 'bass', () { ctrl.applyEqPreset('bass'); setS(() {}); }),
                   _chip('Чистый вокал', ctrl.eqPreset == 'vocal', () { ctrl.applyEqPreset('vocal'); setS(() {}); }),
                   _chip('Ночной', ctrl.eqPreset == 'night', () { ctrl.applyEqPreset('night'); setS(() {}); }),
+                ],
+              ),
+              const SizedBox(height: 18),
+              const Text('Плавный переход (Crossfade)', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: [
+                  _chip('Выкл', ctrl.crossfadeSec == 0, () { ctrl.setCrossfadeSec(0); setS(() {}); }),
+                  _chip('3 с', ctrl.crossfadeSec == 3, () { ctrl.setCrossfadeSec(3); setS(() {}); }),
+                  _chip('5 с', ctrl.crossfadeSec == 5, () { ctrl.setCrossfadeSec(5); setS(() {}); }),
+                  _chip('8 с', ctrl.crossfadeSec == 8, () { ctrl.setCrossfadeSec(8); setS(() {}); }),
                 ],
               ),
               const SizedBox(height: 18),
@@ -178,15 +197,23 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
 
         if (_lastTrackId != t.id) {
           _lastTrackId = t.id;
+          _lastActiveLine = -1;
           if (_showLyrics) ctrl.loadLyricsForCurrent();
+          if (_coverPager.hasClients && ctrl.currentIndex >= 0 && ctrl.currentIndex < ctrl.queue.length) {
+            final curPage = _coverPager.page?.round() ?? -1;
+            if (curPage != ctrl.currentIndex) {
+              _syncingPager = true;
+              _coverPager.animateToPage(ctrl.currentIndex, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic).whenComplete(() => _syncingPager = false);
+            }
+          }
         }
 
         final p = ctrl.palette;
         final size = MediaQuery.of(context).size;
         final isLandscape = size.width > size.height;
         final dragRatio = (_dragDownOffset / size.height).clamp(0.0, 0.45);
-        final scale = 1.0 - dragRatio * 0.10;
-        final radius = dragRatio * 42.0;
+        final scale = 1.0 - dragRatio * 0.08;
+        final radius = dragRatio * 40.0;
 
         return Container(
           color: Colors.black,
@@ -227,12 +254,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
                             gradient: LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
-                              colors: [
-                                cAlpha(Colors.black, 0.16),
-                                Colors.transparent,
-                                cAlpha(Colors.black, 0.52),
-                                cAlpha(Colors.black, 0.86),
-                              ],
+                              colors: [cAlpha(Colors.black, 0.16), Colors.transparent, cAlpha(Colors.black, 0.50), cAlpha(Colors.black, 0.86)],
                               stops: const [0.0, 0.35, 0.72, 1.0],
                             ),
                           ),
@@ -254,6 +276,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
     );
   }
 
+  // Portrait Player (compact header when Lyrics is open -> 1:1 Web v3.2!)
   Widget _buildPortraitBody(ElysionController ctrl, Track t, ElysionPalette p) {
     return Column(
       children: [
@@ -265,65 +288,82 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
         ),
         _buildHeader(ctrl),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 280),
-            switchInCurve: Curves.easeOutCubic,
-            child: _showQueue
-                ? _buildQueueView(ctrl, p)
-                : (_showLyrics ? _buildLyricsView(ctrl, t) : _buildCoverView(ctrl, t, (MediaQuery.of(context).size.width - 68).clamp(220.0, 320.0))),
-          ),
+          child: _showQueue
+              ? _buildQueueView(ctrl, p)
+              : (_showLyrics
+                  ? _buildLyricsView(ctrl, t, p)
+                  : _buildCoverCarousel(ctrl, (MediaQuery.of(context).size.width - 56).clamp(220.0, 326.0))),
         ),
-        _buildTitleRow(ctrl, t),
-        const SizedBox(height: 14),
+        if (!_showLyrics && !_showQueue) ...[
+          _buildTitleRow(ctrl, t, p),
+          const SizedBox(height: 12),
+        ],
         _buildWaveformRow(ctrl, t, p),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         _buildTransportRow(ctrl),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         _buildBottomBar(ctrl, t, p),
       ],
     );
   }
 
-  // Adaptive 2-column Landscape Player (ideal for car mount & horizontal viewing)
+  // Landscape Player 1:1 with Web v3.2 (Full-height cover on left, complete control column on right!)
   Widget _buildLandscapeBody(ElysionController ctrl, Track t, ElysionPalette p, Size size) {
-    final coverSz = (size.height - 96).clamp(160.0, 260.0);
-    return Column(
+    final coverSz = (size.height - 46).clamp(180.0, 320.0);
+    return Row(
       children: [
-        _buildHeader(ctrl),
         Expanded(
-          child: Row(
+          flex: 5,
+          child: Stack(
             children: [
-              Expanded(
-                flex: 5,
-                child: Center(child: _buildCoverView(ctrl, t, coverSz)),
-              ),
-              Expanded(
-                flex: 6,
-                child: _showQueue
-                    ? _buildQueueView(ctrl, p)
-                    : (_showLyrics
-                        ? _buildLyricsView(ctrl, t)
-                        : Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              _buildTitleRow(ctrl, t),
-                              const SizedBox(height: 12),
-                              _buildWaveformRow(ctrl, t, p),
-                              const SizedBox(height: 10),
-                              _buildTransportRow(ctrl),
-                            ],
-                          )),
+              Center(child: _buildCoverCarousel(ctrl, coverSz)),
+              Positioned(
+                top: 4,
+                left: 8,
+                child: IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 30),
+                ),
               ),
             ],
           ),
         ),
-        _buildBottomBar(ctrl, t, p),
+        Expanded(
+          flex: 6,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 16, top: 6, bottom: 6),
+            child: Column(
+              children: [
+                Text('СЕЙЧАС ИГРАЕТ', style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w600)),
+                Text(ctrl.queueSource, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: _showQueue
+                      ? _buildQueueView(ctrl, p)
+                      : (_showLyrics
+                          ? _buildLyricsView(ctrl, t, p)
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _buildTitleRow(ctrl, t, p),
+                                const SizedBox(height: 10),
+                                _buildWaveformRow(ctrl, t, p),
+                                const SizedBox(height: 10),
+                                _buildTransportRow(ctrl),
+                              ],
+                            )),
+                ),
+                _buildBottomBar(ctrl, t, p),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildHeader(ElysionController ctrl) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
         child: Row(
           children: [
             IconButton(
@@ -344,47 +384,71 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
         ),
       );
 
-  Widget _buildTitleRow(ElysionController ctrl, Track t) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 26),
-        child: Row(
+  Widget _buildTitleRow(ElysionController ctrl, Track t, ElysionPalette p) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    child: Align(
-                      key: ValueKey('t_${t.id}'),
-                      alignment: Alignment.centerLeft,
-                      child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 15)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                TapScale(
+                  onTap: () => ctrl.toggleLike(t),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: cAlpha(Colors.white, 0.10),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: cAlpha(Colors.white, 0.14)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.favorite_rounded, size: 18, color: t.likedHe ? const Color(0xFFEC4899) : cAlpha(Colors.white, 0.28)),
+                        const SizedBox(width: 8),
+                        Icon(Icons.favorite_rounded, size: 18, color: t.likedShe ? const Color(0xFFEC4899) : cAlpha(Colors.white, 0.28)),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 15)),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(width: 12),
-            TapScale(
-              onTap: () => ctrl.toggleLike(t),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            if ((t.noteText ?? '').trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: cAlpha(Colors.white, 0.10),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: cAlpha(Colors.white, 0.14)),
+                  color: cAlpha(p.c2, 0.16),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: cAlpha(p.c2, 0.35)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.favorite_rounded, size: 18, color: t.likedHe ? const Color(0xFFEC4899) : cAlpha(Colors.white, 0.28)),
-                    const SizedBox(width: 8),
-                    Icon(Icons.favorite_rounded, size: 18, color: t.likedShe ? const Color(0xFFEC4899) : cAlpha(Colors.white, 0.28)),
+                    Icon(Icons.auto_awesome_rounded, color: p.c2, size: 14),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '«${t.noteText}»',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontStyle: FontStyle.italic),
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ),
+            ],
           ],
         ),
       );
@@ -406,7 +470,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
                   activeColor: p.c2,
                   onSeek: (v) => ctrl.seek(Duration(milliseconds: (v * maxMs).round())),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -446,10 +510,10 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
             TapScale(
               onTap: ctrl.togglePlay,
               child: Container(
-                width: 68,
-                height: 68,
+                width: 66,
+                height: 66,
                 decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
-                child: Icon(ctrl.player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: const Color(0xFF0A080E), size: 36),
+                child: Icon(ctrl.player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: const Color(0xFF0A080E), size: 35),
               ),
             ),
             TapScale(
@@ -475,7 +539,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
       );
 
   Widget _buildBottomBar(ElysionController ctrl, Track t, ElysionPalette p) => Padding(
-        padding: const EdgeInsets.fromLTRB(30, 0, 30, 12),
+        padding: const EdgeInsets.fromLTRB(28, 0, 28, 10),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -490,7 +554,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
               },
             ),
             _bottomBtn(
-              child: Icon(Icons.tune_rounded, color: ctrl.sleepMode != 'off' || ctrl.eqPreset != 'normal' ? p.c2 : Colors.white70, size: 22),
+              child: Icon(Icons.tune_rounded, color: ctrl.sleepMode != 'off' || ctrl.eqPreset != 'normal' || ctrl.crossfadeSec > 0 ? p.c2 : Colors.white70, size: 22),
               onTap: () { ctrl.haptic(); _openQuickSettings(); },
             ),
             _bottomBtn(
@@ -513,99 +577,177 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
 
   Widget _bottomBtn({required Widget child, required VoidCallback onTap}) => TapScale(
         onTap: onTap,
-        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8), child: child),
+        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), child: child),
       );
 
-  Widget _buildCoverView(ElysionController ctrl, Track t, double sz) {
+  // Live PageView Cover Carousel showing real neighbor album covers when swiping!
+  Widget _buildCoverCarousel(ElysionController ctrl, double sz) {
     final rx = ctrl.parallaxEnabled ? _tiltY * 0.08 : 0.0;
     final ry = ctrl.parallaxEnabled ? -_tiltX * 0.08 : 0.0;
 
-    return Center(
-      key: const ValueKey('cover'),
-      child: GestureDetector(
-        onDoubleTap: () => _triggerDoubleTapLike(t),
-        onHorizontalDragUpdate: ctrl.swipeCoverEnabled
-            ? (d) => setState(() => _coverSwipeDx = (_coverSwipeDx + d.delta.dx).clamp(-140.0, 140.0))
-            : null,
-        onHorizontalDragEnd: ctrl.swipeCoverEnabled
-            ? (d) {
-                final vel = d.primaryVelocity ?? 0;
-                if (_coverSwipeDx < -55 || vel < -380) {
-                  ctrl.haptic();
-                  ctrl.nextTrack(manualSkip: true);
-                } else if (_coverSwipeDx > 55 || vel > 380) {
-                  ctrl.haptic();
-                  ctrl.prevTrack();
-                }
-                setState(() => _coverSwipeDx = 0.0);
-              }
-            : null,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              transform: Matrix4.identity()
-                ..setEntry(3, 2, 0.0012)
-                ..rotateX(rx)
-                ..rotateY(ry)
-                ..translate(_coverSwipeDx * 0.65, 0.0, 0.0),
-              transformAlignment: Alignment.center,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [BoxShadow(color: cAlpha(Colors.black, 0.45), blurRadius: 34, offset: const Offset(0, 18))],
-              ),
-              child: Hero(
-                tag: 'elysion_cover',
-                child: ElysionCover(url: t.coverUrl, size: sz, radius: 24),
+    return SizedBox(
+      height: sz + 24,
+      child: PageView.builder(
+        controller: _coverPager,
+        physics: ctrl.swipeCoverEnabled ? const BouncingScrollPhysics() : const NeverScrollableScrollPhysics(),
+        itemCount: ctrl.queue.length,
+        onPageChanged: (idx) {
+          if (_syncingPager || idx == ctrl.currentIndex) return;
+          ctrl.haptic();
+          ctrl.playFromList(ctrl.queue, idx, source: ctrl.queueSource);
+        },
+        itemBuilder: (_, idx) {
+          final item = ctrl.queue[idx];
+          final isCur = idx == ctrl.currentIndex;
+          return Center(
+            child: GestureDetector(
+              onDoubleTap: isCur ? () => _triggerDoubleTapLike(item) : null,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    transform: Matrix4.identity()
+                      ..setEntry(3, 2, 0.0012)
+                      ..rotateX(isCur ? rx : 0.0)
+                      ..rotateY(isCur ? ry : 0.0)
+                      ..scale(isCur ? 1.0 : 0.90),
+                    transformAlignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [BoxShadow(color: cAlpha(Colors.black, 0.45), blurRadius: 32, offset: const Offset(0, 16))],
+                    ),
+                    child: ElysionImage(url: item.coverUrl, width: sz, height: sz, radius: 24),
+                  ),
+                  if (isCur && _showHeartBurst)
+                    AnimatedBuilder(
+                      animation: _heartAnim,
+                      builder: (_, __) {
+                        final sc = Curves.easeOutBack.transform((_heartAnim.value * 1.5).clamp(0.0, 1.0));
+                        final op = (1.0 - (_heartAnim.value > 0.55 ? (_heartAnim.value - 0.55) / 0.45 : 0.0)).clamp(0.0, 1.0);
+                        return Opacity(
+                          opacity: op,
+                          child: Transform.scale(scale: 0.5 + sc * 0.7, child: const Icon(Icons.favorite_rounded, color: Color(0xFFEC4899), size: 96)),
+                        );
+                      },
+                    ),
+                ],
               ),
             ),
-            if (_showHeartBurst)
-              AnimatedBuilder(
-                animation: _heartAnim,
-                builder: (_, __) {
-                  final sc = Curves.easeOutBack.transform((_heartAnim.value * 1.5).clamp(0.0, 1.0));
-                  final op = (1.0 - (_heartAnim.value > 0.55 ? (_heartAnim.value - 0.55) / 0.45 : 0.0)).clamp(0.0, 1.0);
-                  return Opacity(
-                    opacity: op,
-                    child: Transform.scale(
-                      scale: 0.5 + sc * 0.7,
-                      child: const Icon(Icons.favorite_rounded, color: Color(0xFFEC4899), size: 96),
-                    ),
-                  );
-                },
-              ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
-  Widget _buildLyricsView(ElysionController ctrl, Track t) {
-    if (ctrl.lyricsLoading) {
-      return const Center(key: ValueKey('ly_load'), child: CircularProgressIndicator(color: Colors.white70));
-    }
+  // 1:1 Web v3.2 Lyrics View: compact top bar + rock-solid GlobalKey ensureVisible auto-scroll + Quote Card button!
+  Widget _buildLyricsView(ElysionController ctrl, Track t, ElysionPalette p) {
     final ly = ctrl.currentLyrics;
+    final offStr = t.lyricOffset == 0 ? '0.0с' : '${t.lyricOffset > 0 ? '+' : ''}${t.lyricOffset.toStringAsFixed(1)}с';
+
+    final topBar = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 18, 8),
+      child: Row(
+        children: [
+          ElysionCover(url: t.coverUrl, size: 42, radius: 10),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                Text(t.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          // Compact sync offset pill matching Web v3.2 (- 0.0с +)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: cAlpha(Colors.white, 0.10),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: cAlpha(Colors.white, 0.14)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  onTap: () => ctrl.nudgeLyricOffset(-0.5),
+                  child: const Padding(padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text('−', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800))),
+                ),
+                Text(offStr, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                GestureDetector(
+                  onTap: () => ctrl.nudgeLyricOffset(0.5),
+                  child: const Padding(padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text('+', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800))),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          if (ly != null && !ly.isEmpty)
+            TapScale(
+              onTap: () {
+                final lines = ly.synced.isNotEmpty
+                    ? ly.synced.map((l) => l.text).toList()
+                    : ly.plain.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+                Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => QuoteCardScreen(track: t, lines: lines, colors4: ctrl.coverColors4),
+                ));
+              },
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: cAlpha(Colors.white, 0.10)),
+                child: const Icon(Icons.format_quote_rounded, color: Colors.white, size: 18),
+              ),
+            ),
+          const SizedBox(width: 6),
+          TapScale(
+            onTap: () => setState(() => _showLyrics = false),
+            child: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: cAlpha(Colors.white, 0.10)),
+              child: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (ctrl.lyricsLoading) {
+      return Column(children: [topBar, const Expanded(child: Center(child: Text('Ищу синхронизированный текст...', style: TextStyle(color: Colors.white60, fontSize: 14))))]);
+    }
     if (ly == null || ly.isEmpty) {
-      return const Center(
-        key: ValueKey('ly_empty'),
-        child: Text('Текст песни не найден', style: TextStyle(color: Colors.white54, fontSize: 15)),
-      );
+      return Column(children: [topBar, const Expanded(child: Center(child: Text('Текст песни не найден', style: TextStyle(color: Colors.white54, fontSize: 15))))]);
     }
     if (ly.synced.isEmpty) {
-      return SingleChildScrollView(
-        key: const ValueKey('ly_plain'),
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
-        child: Text(ly.plain, style: const TextStyle(color: Colors.white, fontSize: 18, height: 1.6, fontWeight: FontWeight.w600)),
+      return Column(
+        children: [
+          topBar,
+          Expanded(
+            child: ShaderMask(
+              shaderCallback: (rect) => const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent], stops: [0.0, 0.08, 0.90, 1.0]).createShader(rect),
+              blendMode: BlendMode.dstIn,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(26, 20, 26, 40),
+                child: Text(ly.plain, style: const TextStyle(color: Colors.white, fontSize: 19, height: 1.55, fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ),
+        ],
       );
     }
 
-    final offStr = t.lyricOffset == 0 ? '0.0 с' : '${t.lyricOffset > 0 ? '+' : ''}${t.lyricOffset.toStringAsFixed(1)} с';
+    if (_lineKeys.length != ly.synced.length) {
+      _lineKeys = List.generate(ly.synced.length, (_) => GlobalKey());
+    }
 
     return Column(
-      key: const ValueKey('ly_sync'),
       children: [
+        topBar,
         Expanded(
           child: StreamBuilder<Duration>(
             stream: ctrl.player.positionStream,
@@ -616,14 +758,25 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
               for (int i = 0; i < ly.synced.length; i++) {
                 if (adjMs >= ly.synced[i].time.inMilliseconds) active = i;
               }
-              if (active != _lastActiveLine && _lyricsScroll.hasClients) {
+              if (active != _lastActiveLine) {
                 _lastActiveLine = active;
                 final sinceManual = DateTime.now().difference(_lastManualScroll).inMilliseconds;
                 if (!_manualLyricsScroll && sinceManual > 3000) {
-                  final target = (active * 54.0 - 110.0).clamp(0.0, _lyricsScroll.position.maxScrollExtent);
-                  _lyricsScroll.animateTo(target, duration: const Duration(milliseconds: 420), curve: Curves.easeOutCubic);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted || active >= _lineKeys.length) return;
+                    final ctx = _lineKeys[active].currentContext;
+                    if (ctx != null) {
+                      Scrollable.ensureVisible(
+                        ctx,
+                        alignment: 0.36,
+                        duration: const Duration(milliseconds: 420),
+                        curve: Curves.easeOutCubic,
+                      );
+                    }
+                  });
                 }
               }
+
               return NotificationListener<ScrollNotification>(
                 onNotification: (n) {
                   if (n is ScrollStartNotification && n.dragDetails != null) {
@@ -639,71 +792,53 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
-                    stops: [0.0, 0.14, 0.86, 1.0],
+                    stops: [0.0, 0.12, 0.86, 1.0],
                   ).createShader(rect),
                   blendMode: BlendMode.dstIn,
-                  child: ListView.builder(
+                  child: SingleChildScrollView(
                     controller: _lyricsScroll,
-                    padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 44),
-                    itemCount: ly.synced.length,
-                    itemBuilder: (_, i) {
-                      final line = ly.synced[i];
-                      final isAct = i == active;
-                      return GestureDetector(
-                        onTap: () => ctrl.seek(line.time),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 260),
-                            curve: Curves.easeOutCubic,
-                            style: TextStyle(
-                              color: isAct ? Colors.white : cAlpha(Colors.white, 0.36),
-                              fontSize: isAct ? 22 : 17.5,
-                              fontWeight: isAct ? FontWeight.w800 : FontWeight.w600,
-                              height: 1.35,
+                    padding: const EdgeInsets.fromLTRB(26, 48, 26, 120),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: List.generate(ly.synced.length, (i) {
+                        final line = ly.synced[i];
+                        final isAct = i == active;
+                        return GestureDetector(
+                          key: _lineKeys[i],
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            ctrl.haptic();
+                            ctrl.seek(line.time);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            child: AnimatedOpacity(
+                              duration: const Duration(milliseconds: 240),
+                              opacity: isAct ? 1.0 : 0.36,
+                              child: Text(
+                                line.text,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 21,
+                                  fontWeight: isAct ? FontWeight.w800 : FontWeight.w600,
+                                  height: 1.32,
+                                ),
+                              ),
                             ),
-                            child: Text(line.text),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      }),
+                    ),
                   ),
                 ),
               );
             },
           ),
         ),
-        // Lyric timing sync pill (-0.5s / 0.0s / +0.5s)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: cAlpha(Colors.white, 0.08),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: cAlpha(Colors.white, 0.12)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                GestureDetector(
-                  onTap: () => ctrl.nudgeLyricOffset(-0.5),
-                  child: const Padding(padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4), child: Text('-0.5 с', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700))),
-                ),
-                Text('Сдвиг: $offStr', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
-                GestureDetector(
-                  onTap: () => ctrl.nudgeLyricOffset(0.5),
-                  child: const Padding(padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4), child: Text('+0.5 с', style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700))),
-                ),
-              ],
-            ),
-          ),
-        ),
       ],
     );
   }
 
-  // Queue 2.0: Drag-to-reorder + Infinite Wave toggle
   Widget _buildQueueView(ElysionController ctrl, ElysionPalette p) {
     return Column(
       key: const ValueKey('queue'),

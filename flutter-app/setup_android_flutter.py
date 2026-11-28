@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Elysion Native v1.3 («В погоне за эталоном») — Android 15 / OnePlus 15 Native Patcher:
-- Permanent keystore signing (com.elysion.native, versionCode 4, versionName "1.3")
+Elysion Native v1.4 («Импульс перемен») — Android 15 / OnePlus 15 Native Patcher:
+- Permanent keystore signing (com.elysion.native, versionCode 5, versionName "1.4")
 - Seamless Android 12-15 SplashScreen (eliminates white squircle frame completely)
 - Adaptive Icon (Coral Glass foreground + #09070B obsidian background)
 - Live Alerts MediaSession + Android 13+ POST_NOTIFICATIONS runtime request
@@ -37,8 +37,8 @@ if os.path.exists(kts_path):
     s = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.elysion.native"', s)
     s = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 24', s)
     s = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', s)
-    s = re.sub(r'versionCode\s*=\s*[^\n]+', 'versionCode = 4', s)
-    s = re.sub(r'versionName\s*=\s*[^\n]+', 'versionName = "1.3"', s)
+    s = re.sub(r'versionCode\s*=\s*[^\n]+', 'versionCode = 5', s)
+    s = re.sub(r'versionName\s*=\s*[^\n]+', 'versionName = "1.4"', s)
     if has_keystore and 'elysion.keystore' not in s:
         signing_kts = """    signingConfigs {
         create("release") {
@@ -52,15 +52,15 @@ if os.path.exists(kts_path):
         s = s.replace('buildTypes {', signing_kts, 1)
         s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
     with open(kts_path, 'w', encoding='utf-8') as f: f.write(s)
-    print("Patched build.gradle.kts -> com.elysion.native v1.2 (versionCode 4)")
+    print("Patched build.gradle.kts -> com.elysion.native v1.2 (versionCode 5)")
 elif os.path.exists(groovy_path):
     with open(groovy_path, 'r', encoding='utf-8') as f: s = f.read()
     s = re.sub(r'applicationId\s+["\'][^"\']+["\']', 'applicationId "com.elysion.native"', s)
     s = re.sub(r'minSdk\s+\S+', 'minSdk 24', s)
     s = re.sub(r'minSdkVersion\s+\S+', 'minSdkVersion 24', s)
     s = re.sub(r'targetSdk\s+\S+', 'targetSdk 35', s)
-    s = re.sub(r'versionCode\s+\S+', 'versionCode 4', s)
-    s = re.sub(r'versionName\s+\S+', 'versionName "1.3"', s)
+    s = re.sub(r'versionCode\s+\S+', 'versionCode 5', s)
+    s = re.sub(r'versionName\s+\S+', 'versionName "1.4"', s)
     if has_keystore and 'elysion.keystore' not in s:
         signing_groovy = """    signingConfigs {
         release {
@@ -167,13 +167,34 @@ class MainActivity : AudioServiceActivity() {{
                     val title = call.argument<String>("title") ?: "Elysion"
                     val artist = call.argument<String>("artist") ?: "Твоя коллекция"
                     val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                    val coverUrl = call.argument<String>("coverUrl") ?: ""
                     val prefs = getSharedPreferences("elysion_widget_prefs", Context.MODE_PRIVATE)
+                    val prevCover = prefs.getString("coverUrl", "") ?: ""
                     prefs.edit()
                         .putString("title", title)
                         .putString("artist", artist)
                         .putBoolean("isPlaying", isPlaying)
+                        .putString("coverUrl", coverUrl)
                         .apply()
                     refreshAllWidgets()
+                    if (coverUrl.startsWith("http") && coverUrl != prevCover) {{
+                        Thread {{
+                            try {{
+                                val conn = java.net.URL(coverUrl).openConnection()
+                                conn.connectTimeout = 4000
+                                conn.readTimeout = 4000
+                                val bmp = BitmapFactory.decodeStream(conn.getInputStream())
+                                if (bmp != null) {{
+                                    val sq = Bitmap.createScaledBitmap(bmp, 160, 160, true)
+                                    val out = java.io.File(filesDir, "widget_cover.jpg")
+                                    java.io.FileOutputStream(out).use {{ fos ->
+                                        sq.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                                    }}
+                                    runOnUiThread {{ refreshAllWidgets() }}
+                                }}
+                            }} catch (_: Exception) {{}}
+                        }}.start()
+                    }}
                     result.success(true)
                 }}
                 "setKeepScreenOn" -> {{
@@ -319,6 +340,13 @@ abstract class BaseElysionWidget(private val layoutRes: Int) : AppWidgetProvider
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_artist, artist)
             views.setTextViewText(R.id.widget_play_btn, if (isPlaying) "❚❚" else "▶")
+            val coverFile = java.io.File(context.filesDir, "widget_cover.jpg")
+            if (coverFile.exists()) {{
+                val bmp = android.graphics.BitmapFactory.decodeFile(coverFile.absolutePath)
+                if (bmp != null) {{
+                    views.setImageViewBitmap(R.id.widget_cover, bmp)
+                }}
+            }}
 
             views.setOnClickPendingIntent(R.id.widget_root, buildActionIntent(context, "open", 10))
             views.setOnClickPendingIntent(R.id.widget_play_btn, buildActionIntent(context, "toggle", 11))
@@ -469,6 +497,14 @@ write_txt(os.path.join(RES, 'layout', 'widget_elysion_4x1.xml'), """
     android:orientation="horizontal"
     android:padding="14dp">
 
+    <ImageView
+        android:id="@+id/widget_cover"
+        android:layout_width="46dp"
+        android:layout_height="46dp"
+        android:layout_marginEnd="10dp"
+        android:scaleType="centerCrop"
+        android:src="@mipmap/ic_launcher" />
+
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -582,6 +618,14 @@ write_txt(os.path.join(RES, 'layout', 'widget_elysion_4x2.xml'), """
         android:orientation="horizontal"
         android:paddingTop="8dp">
 
+        <ImageView
+            android:id="@+id/widget_cover"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_marginEnd="12dp"
+            android:scaleType="centerCrop"
+            android:src="@mipmap/ic_launcher" />
+
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -647,15 +691,22 @@ write_txt(os.path.join(RES, 'layout', 'widget_elysion_2x2.xml'), """
     android:orientation="vertical"
     android:padding="14dp">
 
+    <ImageView
+        android:id="@+id/widget_cover"
+        android:layout_width="54dp"
+        android:layout_height="54dp"
+        android:scaleType="centerCrop"
+        android:src="@mipmap/ic_launcher" />
+
     <TextView
         android:id="@+id/widget_wave_btn"
-        android:layout_width="52dp"
-        android:layout_height="52dp"
-        android:background="@drawable/widget_btn_coral"
-        android:gravity="center"
-        android:text="✦"
-        android:textColor="#FFFFFF"
-        android:textSize="24sp" />
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="✦ Волна"
+        android:textColor="#FB7185"
+        android:textSize="11sp"
+        android:textStyle="bold" />
 
     <TextView
         android:id="@+id/widget_title"
@@ -871,4 +922,4 @@ for sub in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipm
 test_dir = os.path.join(ROOT, "test")
 if os.path.isdir(test_dir):
     shutil.rmtree(test_dir)
-print("ELYSION NATIVE ANDROID PATCH v1.3 COMPLETE!")
+print("ELYSION NATIVE ANDROID PATCH v1.4 COMPLETE!")

@@ -6,7 +6,8 @@ import '../widgets/elysion_brand.dart';
 
 class SettingsScreen extends StatefulWidget {
   final ElysionController ctrl;
-  const SettingsScreen({super.key, required this.ctrl});
+  final VoidCallback? onBack;
+  const SettingsScreen({super.key, required this.ctrl, this.onBack});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -120,13 +121,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             c2: p.c2,
             child: SafeArea(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 175),
                 children: [
                   // Header matching Web v3.2
                   Row(
                     children: [
                       TapScale(
-                        onTap: () => Navigator.of(context).pop(),
+                        onTap: () => widget.onBack != null ? widget.onBack!() : Navigator.of(context).pop(),
                         child: Container(
                           width: 42,
                           height: 42,
@@ -297,6 +298,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Expanded(child: _pillBtn('Трек', ctrl.sleepMode == 'track', p, () => ctrl.setSleepMode('track'))),
                           ],
                         ),
+                        const SizedBox(height: 16),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Плавный переход (Crossfade)', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                            Text(ctrl.crossfadeSec == 0 ? 'Выкл' : '${ctrl.crossfadeSec} с', style: TextStyle(color: p.c2, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(child: _pillBtn('Выкл', ctrl.crossfadeSec == 0, p, () => ctrl.setCrossfadeSec(0))),
+                            const SizedBox(width: 6),
+                            Expanded(child: _pillBtn('3 с', ctrl.crossfadeSec == 3, p, () => ctrl.setCrossfadeSec(3))),
+                            const SizedBox(width: 6),
+                            Expanded(child: _pillBtn('5 с', ctrl.crossfadeSec == 5, p, () => ctrl.setCrossfadeSec(5))),
+                            const SizedBox(width: 6),
+                            Expanded(child: _pillBtn('8 с', ctrl.crossfadeSec == 8, p, () => ctrl.setCrossfadeSec(8))),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -362,7 +383,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Expanded(
                               child: TapScale(
                                 onTap: () {
-                                  Navigator.of(context).pop();
+                                  if (widget.onBack != null) widget.onBack!();
                                   ctrl.logout();
                                 },
                                 child: Container(

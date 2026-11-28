@@ -17,8 +17,7 @@ class NativeBridge {
 
   static Future<String?> getInitialAction() async {
     try {
-      final res = await _ch.invokeMethod<String>('getInitialAction');
-      return res;
+      return await _ch.invokeMethod<String>('getInitialAction');
     } catch (_) {
       return null;
     }
@@ -28,12 +27,14 @@ class NativeBridge {
     required String title,
     required String artist,
     required bool isPlaying,
+    String coverUrl = '',
   }) async {
     try {
       await _ch.invokeMethod('updateWidget', {
         'title': title,
         'artist': artist,
         'isPlaying': isPlaying,
+        'coverUrl': coverUrl,
       });
     } catch (_) {}
   }
@@ -46,8 +47,7 @@ class NativeBridge {
 
   static Future<String?> pickImageBase64() async {
     try {
-      final res = await _ch.invokeMethod<String>('pickImageBase64');
-      return res;
+      return await _ch.invokeMethod<String>('pickImageBase64');
     } catch (_) {
       return null;
     }

@@ -108,6 +108,13 @@ class ElysionController extends ChangeNotifier {
   bool parallaxEnabled = true;
   String eqPreset = 'normal'; // 'normal' | 'bass' | 'vocal' | 'night'
   String sleepMode = 'off'; // 'off' | '15' | '30' | '60' | 'track'
+  int crossfadeSec = 0; // 0 | 3 | 5 | 8
+  bool _crossfadeTriggered = false;
+  Timer? _cfFadeTimer;
+  String offlineBatchStatus = '';
+  void Function(String title, String subtitle)? onJamBanner;
+  Track? _statsActiveTrack;
+  DateTime? _statsStartedAt;
 
   List<Track> allTracks = [];
   List<ElysionPlaylist> playlists = [];
@@ -282,6 +289,7 @@ class ElysionController extends ChangeNotifier {
     keepScreenOn = prefs.getBool('elysion_keep_screen') ?? false;
     parallaxEnabled = prefs.getBool('elysion_parallax') ?? true;
     eqPreset = prefs.getString('elysion_eq') ?? 'normal';
+    crossfadeSec = prefs.getInt('elysion_crossfade') ?? 0;
     recentSearches = prefs.getStringList('elysion_recent_search') ?? [];
     infiniteWave = prefs.getBool('elysion_infinite_wave') ?? true;
     usedSlowed = prefs.getBool('elysion_used_slowed') ?? false;
@@ -305,6 +313,19 @@ class ElysionController extends ChangeNotifier {
 
     coverColors4 = ElysionApi.buildContrasting4(palette.c1, palette.c2, palette.c1);
     await _initCacheDir();
+
+    player.positionStream.listen((pos) {
+      if (crossfadeSec > 0 && player.playing && !_crossfadeTriggered) {
+        final dur = player.duration;
+        if (dur != null && dur.inSeconds > crossfadeSec + 6) {
+          final remMs = dur.inMilliseconds - pos.inMilliseconds;
+          if (remMs > 100 && remMs <= crossfadeSec * 1000) {
+            _crossfadeTriggered = true;
+            _runCrossfadeOutAndNext();
+          }
+        }
+      }
+    });
 
     player.playerStateStream.listen((st) {
       if (st.processingState == ProcessingState.completed) {
@@ -380,6 +401,7 @@ class ElysionController extends ChangeNotifier {
       title: t?.title ?? 'Elysion',
       artist: t?.artist ?? 'Твоя коллекция',
       isPlaying: player.playing,
+      coverUrl: t?.coverUrl ?? '',
     );
   }
 
@@ -389,6 +411,7 @@ class ElysionController extends ChangeNotifier {
       _cacheDir = Directory('${base.path}/elysion_audio_cache');
       if (!await _cacheDir!.exists()) await _cacheDir!.create(recursive: true);
       await _scanCache();
+      await _loadDiskLyricsCache();
     } catch (_) {}
   }
 
@@ -415,6 +438,7 @@ class ElysionController extends ChangeNotifier {
       }
     }
     await _scanCache();
+      await _loadDiskLyricsCache();
   }
 
   Future<void> cacheTrackOffline(Track t) async {
@@ -613,8 +637,12 @@ class ElysionController extends ChangeNotifier {
   }
 
   Future<void> _loadAndPlayCurrent({bool broadcastJam = true}) async {
+    _flushCloudListeningStats();
     final t = currentTrack;
     if (t == null) return;
+    _statsActiveTrack = t;
+    _statsStartedAt = DateTime.now();
+    _crossfadeTriggered = false;
     _trackStartedAt = DateTime.now();
     _recentPlayedIds.add(t.id);
     if (_recentPlayedIds.length > 25) _recentPlayedIds.remove(_recentPlayedIds.first);
@@ -653,8 +681,16 @@ class ElysionController extends ChangeNotifier {
         cacheTrackOffline(t);
       }
       await player.setSpeed(playbackSpeed);
-      await player.play();
+      if (crossfadeSec > 0) {
+        await player.setVolume(0.05);
+        await player.play();
+        _runFadeIn();
+      } else {
+        await player.setVolume(1.0);
+        await player.play();
+      }
       _syncWidget();
+      _prefetchNextTwo();
       if (broadcastJam && jamConnected && !_applyingRemoteJam) {
         _broadcastJamState();
       }
@@ -1035,7 +1071,10 @@ class ElysionController extends ChangeNotifier {
   void _handleJamEvent(Map<String, dynamic> p) async {
     final type = p['type']?.toString();
     if (type == 'chat') {
-      jamMessages.add(JamMessage((p['from'] ?? partnerName).toString(), (p['text'] ?? '').toString(), DateTime.now()));
+      final who = (p['from'] ?? partnerName).toString();
+      final txt = (p['text'] ?? '').toString();
+      jamMessages.add(JamMessage(who, txt, DateTime.now()));
+      onJamBanner?.call('Live Jam · $who', txt);
       partnerOnline = true;
       notifyListeners();
     } else if (type == 'reaction') {
@@ -1046,7 +1085,11 @@ class ElysionController extends ChangeNotifier {
       final tid = p['trackId']?.toString();
       partnerTrackId = tid;
       partnerTrackTitle = p['title']?.toString();
+      final wasOffline = !partnerOnline;
       partnerTrackArtist = p['artist']?.toString();
+      if (wasOffline && partnerTrackTitle != null) {
+        onJamBanner?.call('$partnerName в эфире Live Jam', 'Слушает «$partnerTrackTitle»');
+      }
       if (tid == null) { notifyListeners(); return; }
       _applyingRemoteJam = true;
       try {
@@ -1085,6 +1128,7 @@ class ElysionController extends ChangeNotifier {
     notifyListeners();
     final data = await ElysionApi.fetchLyrics(t);
     _lyricsCache[t.id] = data;
+    _saveDiskLyricsCache();
     if (currentTrack?.id == t.id) currentLyrics = data;
     lyricsLoading = false;
     notifyListeners();
@@ -1247,8 +1291,158 @@ class ElysionController extends ChangeNotifier {
     await ElysionApi.removeTrackFromPlaylist(pl.id, trackId);
   }
 
+
+  Future<void> setCrossfadeSec(int sec) async {
+    crossfadeSec = sec;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('elysion_crossfade', sec);
+    notifyListeners();
+  }
+
+  void _runCrossfadeOutAndNext() {
+    _cfFadeTimer?.cancel();
+    final steps = (crossfadeSec * 10).clamp(10, 80);
+    int step = 0;
+    _cfFadeTimer = Timer.periodic(const Duration(milliseconds: 100), (tm) {
+      step++;
+      final v = (1.0 - step / steps).clamp(0.05, 1.0);
+      player.setVolume(v);
+      if (step >= steps) {
+        tm.cancel();
+        nextTrack(manualSkip: false);
+      }
+    });
+  }
+
+  void _runFadeIn() {
+    _cfFadeTimer?.cancel();
+    int step = 0;
+    const steps = 16;
+    _cfFadeTimer = Timer.periodic(const Duration(milliseconds: 80), (tm) {
+      step++;
+      player.setVolume((step / steps).clamp(0.05, 1.0));
+      if (step >= steps) tm.cancel();
+    });
+  }
+
+  void _prefetchNextTwo() {
+    if (queue.isEmpty || currentIndex < 0) return;
+    for (int offset = 1; offset <= 2; offset++) {
+      final idx = currentIndex + offset;
+      if (idx < queue.length) {
+        cacheTrackOffline(queue[idx]);
+      }
+    }
+  }
+
+  Future<void> cachePlaylistOffline(List<Track> list) async {
+    if (list.isEmpty) return;
+    for (int i = 0; i < list.length; i++) {
+      offlineBatchStatus = 'Скачиваем ${i + 1} из ${list.length}...';
+      notifyListeners();
+      await cacheTrackOffline(list[i]);
+    }
+    offlineBatchStatus = 'Плейлист сохранён офлайн (${list.length} тр.)';
+    notifyListeners();
+    Future.delayed(const Duration(seconds: 3), () {
+      offlineBatchStatus = '';
+      notifyListeners();
+    });
+  }
+
+  Future<void> deletePlaylistFromLibrary(ElysionPlaylist pl) async {
+    playlists.removeWhere((x) => x.id == pl.id);
+    playlistTrackIds.remove(pl.id);
+    notifyListeners();
+    try { await ElysionApi.deletePlaylist(pl.id); } catch (_) {}
+  }
+
+  // Real cloud listening stats writer (keeps total_plays & artist_sec synced with iPhone!)
+  void _flushCloudListeningStats() {
+    final t = _statsActiveTrack;
+    final st = _statsStartedAt;
+    if (t == null || st == null) return;
+    final elapsed = DateTime.now().difference(st).inSeconds;
+    _statsActiveTrack = null;
+    _statsStartedAt = null;
+    if (elapsed < 15) return;
+
+    final u = currentUser ?? 'he';
+    final prof = profiles[u];
+    if (prof == null) return;
+    final clampedSec = elapsed.clamp(15, 600);
+    final newArtistSec = Map<String, int>.from(prof.artistSec);
+    for (final a in t.artistsList) {
+      newArtistSec[a] = (newArtistSec[a] ?? 0) + clampedSec;
+    }
+    final newPlays = prof.totalPlays + 1;
+    profiles[u] = UserProfile(
+      id: prof.id,
+      name: prof.name,
+      avatarUrl: prof.avatarUrl,
+      bannerUrl: prof.bannerUrl,
+      statusText: prof.statusText,
+      pinnedTrackId: prof.pinnedTrackId,
+      totalPlays: newPlays,
+      artistSec: newArtistSec,
+    );
+    ElysionApi.updateProfileFields(u, {
+      'total_plays': newPlays,
+      'artist_sec': newArtistSec,
+    });
+  }
+
+  Future<void> _loadDiskLyricsCache() async {
+    if (_cacheDir == null) return;
+    try {
+      final f = File('${_cacheDir!.path}/lyrics_cache.json');
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      raw.forEach((tid, val) {
+        if (val is Map<String, dynamic>) {
+          final plain = (val['plain'] ?? '').toString();
+          final syncedRaw = (val['synced'] as List<dynamic>? ?? []);
+          final synced = syncedRaw.map((e) => LyricLine(Duration(milliseconds: (e['ms'] as num).toInt()), e['t'].toString())).toList();
+          _lyricsCache[tid] = LyricsData(synced: synced, plain: plain);
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveDiskLyricsCache() async {
+    if (_cacheDir == null) return;
+    try {
+      final out = <String, dynamic>{};
+      final keys = _lyricsCache.keys.toList();
+      final recentKeys = keys.length > 80 ? keys.sublist(keys.length - 80) : keys;
+      for (final k in recentKeys) {
+        final d = _lyricsCache[k]!;
+        out[k] = {
+          'plain': d.plain,
+          'synced': d.synced.map((l) => {'ms': l.time.inMilliseconds, 't': l.text}).toList(),
+        };
+      }
+      final f = File('${_cacheDir!.path}/lyrics_cache.json');
+      await f.writeAsString(jsonEncode(out));
+    } catch (_) {}
+  }
+
+  List<ElysionPlaylist> playlistsContainingArtist(String artistName) {
+    final lower = artistName.toLowerCase();
+    final artistTrackIds = allTracks
+        .where((t) => t.artistsList.any((a) => a.toLowerCase() == lower))
+        .map((t) => t.id)
+        .toSet();
+    return playlists.where((pl) {
+      final ids = playlistTrackIds[pl.id] ?? [];
+      return ids.any((id) => artistTrackIds.contains(id));
+    }).toList();
+  }
+
   @override
   void dispose() {
+    _flushCloudListeningStats();
+    _cfFadeTimer?.cancel();
     _sleepTimer?.cancel();
     _fadeTimer?.cancel();
     jam.disconnect();

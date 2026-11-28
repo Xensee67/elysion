@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'dart:convert';
@@ -849,6 +851,142 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
             const SizedBox(height: 18),
             const Text('Двигай и масштабируй двумя пальцами', style: TextStyle(color: Colors.white54, fontSize: 13)),
             const Spacer(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+// Lyrics Quote Card Generator (select 1-4 lines -> styled card + copy text)
+class QuoteCardScreen extends StatefulWidget {
+  final Track track;
+  final List<String> lines;
+  final List<Color> colors4;
+
+  const QuoteCardScreen({super.key, required this.track, required this.lines, required this.colors4});
+
+  @override
+  State<QuoteCardScreen> createState() => _QuoteCardScreenState();
+}
+
+class _QuoteCardScreenState extends State<QuoteCardScreen> {
+  final Set<int> _selected = {0};
+
+  @override
+  Widget build(BuildContext context) {
+    final chosen = _selected.toList()..sort();
+    final quoteLines = chosen.where((i) => i < widget.lines.length).map((i) => widget.lines[i]).toList();
+    final c0 = widget.colors4.isNotEmpty ? widget.colors4[0] : const Color(0xFFF97316);
+    final c1 = widget.colors4.length > 1 ? widget.colors4[1] : const Color(0xFFFB5A68);
+
+    return Scaffold(
+      backgroundColor: kBgDark,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Row(
+                children: [
+                  IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded, color: Colors.white)),
+                  const Expanded(child: Text('Карточка-цитата', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
+                  TextButton(
+                    onPressed: quoteLines.isEmpty
+                        ? null
+                        : () {
+                            final text = '«${quoteLines.join('\n')}»\n— ${widget.track.artist} · ${widget.track.title}';
+                            Clipboard.setData(ClipboardData(text: text));
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Цитата скопирована — можно отправить Маше')));
+                          },
+                    child: const Text('Копировать', style: TextStyle(color: Color(0xFFFB5A68), fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ),
+            ),
+            // Live Preview Card
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [cAlpha(c0, 0.92), cAlpha(c1, 0.85), const Color(0xFF140D16)]),
+                  borderRadius: BorderRadius.circular(26),
+                  border: Border.all(color: cAlpha(Colors.white, 0.22)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        ElysionCover(url: widget.track.coverUrl, size: 42, radius: 10),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(widget.track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                              Text(widget.track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      quoteLines.isEmpty ? 'Выбери 1–4 строчки ниже' : quoteLines.join('\n'),
+                      style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800, height: 1.35),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        const ElysionTwinStars(size: 16, primaryColor: Colors.white, secondaryColor: Color(0xFFFFD6CE), glow: 0),
+                        const SizedBox(width: 6),
+                        Text('ELYSION', style: GoogleFonts.cinzel(color: Colors.white70, fontSize: 11, letterSpacing: 3.0, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              child: Align(alignment: Alignment.centerLeft, child: Text('Выбери до 4 строчек:', style: TextStyle(color: Colors.white54, fontSize: 12.5))),
+            ),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                itemCount: widget.lines.length,
+                itemBuilder: (_, i) {
+                  final sel = _selected.contains(i);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: TapScale(
+                      onTap: () {
+                        setState(() {
+                          if (sel) {
+                            _selected.remove(i);
+                          } else if (_selected.length < 4) {
+                            _selected.add(i);
+                          }
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: sel ? cAlpha(c1, 0.25) : cAlpha(Colors.white, 0.05),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: sel ? c1 : cAlpha(Colors.white, 0.08)),
+                        ),
+                        child: Text(widget.lines[i], style: TextStyle(color: sel ? Colors.white : Colors.white70, fontSize: 14, fontWeight: sel ? FontWeight.w700 : FontWeight.w500)),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
           ],
         ),
       ),
