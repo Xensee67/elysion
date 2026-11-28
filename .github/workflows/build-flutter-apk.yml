@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -27,7 +27,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android scaffold & apply Elysion Native patch
+      - name: Generate Android scaffold & apply Elysion Native v1.1 patch
         working-directory: flutter-app
         run: |
           flutter create --org com.elysion --project-name elysion_native --platforms android .
@@ -39,12 +39,12 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Build Elysion Native v1.0 Release APK
+      - name: Build Elysion Native v1.1 Release APK
         working-directory: flutter-app
         run: flutter build apk --release
 
-      - name: Upload Elysion Native v1.0 APK
+      - name: Upload Elysion Native v1.1 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Elysion-Native-v1.0-OnePlus15-APK
+          name: Elysion-Native-v1.1-OnePlus15-APK
           path: flutter-app/build/app/outputs/flutter-apk/app-release.apk
