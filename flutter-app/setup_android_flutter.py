@@ -143,4 +143,8 @@ if os.path.exists(icon_src):
             shutil.copy(icon_src, os.path.join(d, 'ic_launcher.png'))
     print("Installed Elysion launcher icons")
 
+test_dir = os.path.join(ROOT, "test")
+if os.path.isdir(test_dir):
+    shutil.rmtree(test_dir)
+    print("Removed default flutter create test/ directory")
 print("ELYSION NATIVE ANDROID PATCH v1.0 COMPLETE!")

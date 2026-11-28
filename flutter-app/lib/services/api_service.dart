@@ -66,8 +66,7 @@ class ElysionApi {
   static List<LyricLine> _parseLrc(String lrc) {
     final lines = <LyricLine>[];
     final rx = RegExp(r'\[(\d+):(\d+(?:\.\d+)?)\](.*)');
-    for (final raw in lrc.split('
-')) {
+    for (final raw in lrc.split('\n')) {
       final m = rx.firstMatch(raw.trim());
       if (m != null) {
         final mins = int.tryParse(m.group(1) ?? '0') ?? 0;

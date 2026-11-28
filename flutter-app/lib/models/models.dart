@@ -44,7 +44,7 @@ class Track {
   bool get isMatch => likedHe && likedShe;
 
   List<String> get artistsList => artist
-      .split(RegExp(r',|&|feat\.?|ft\.?', caseSensitive: false))
+      .split(RegExp(r',|&|\bfeat\.?\b|\bft\.?\b', caseSensitive: false))
       .map((e) => e.trim())
       .where((e) => e.isNotEmpty)
       .toList();
