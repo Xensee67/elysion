@@ -5,6 +5,260 @@ import '../theme/elysion_theme.dart';
 import '../widgets/elysion_brand.dart';
 import 'playlist_screen.dart';
 
+class CoupleHubScreen extends StatelessWidget {
+  final ElysionController ctrl;
+  const CoupleHubScreen({super.key, required this.ctrl});
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: ctrl,
+      builder: (context, _) {
+        final p = ctrl.palette;
+        final roma = ctrl.profiles['he'];
+        final masha = ctrl.profiles['she'];
+        final matches = ctrl.matchedTracks;
+        final totalTracks = ctrl.allTracks.length;
+        final totalPlays = (roma?.totalPlays ?? 0) + (masha?.totalPlays ?? 0);
+        final compat = totalTracks > 0 ? ((matches.length / totalTracks) * 100).round() : 0;
+        final notes = ctrl.allTracks.where((t) => (t.noteText ?? '').trim().isNotEmpty).toList();
+
+        final badges = [
+          ('На одной волне', 'Первые 3 общих совпадения по лайкам', Icons.favorite_border_rounded, matches.length.clamp(0, 3), 3),
+          ('Своя коллекция', 'Собрать 50 треков в библиотеке', Icons.album_outlined, totalTracks.clamp(0, 50), 50),
+          ('В наушниках', '25 прослушиваний вдвоём', Icons.headphones_rounded, totalPlays.clamp(0, 25), 25),
+          ('Slowed-эстеты', 'Включить режим Slowed', Icons.nightlight_round, ctrl.usedSlowed ? 1 : 0, 1),
+          ('Live Jam', 'Запустить совместное прослушивание', Icons.podcasts_rounded, ctrl.usedJam ? 1 : 0, 1),
+          ('Наши моменты', 'Оставить заметку на треке', Icons.auto_awesome_rounded, notes.isNotEmpty ? 1 : 0, 1),
+        ];
+        final unlocked = badges.where((b) => b.$4 >= b.$5).length;
+
+        return Scaffold(
+          backgroundColor: kBgDark,
+          body: AmbientBackdrop(
+            c1: p.c1,
+            c2: p.c2,
+            child: SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 44),
+                children: [
+                  Row(
+                    children: [
+                      TapScale(
+                        onTap: () => Navigator.of(context).pop(),
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(shape: BoxShape.circle, color: cAlpha(Colors.white, 0.08), border: Border.all(color: cAlpha(Colors.white, 0.12))),
+                          child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Мы вдвоём', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                          Text('Рома × Маша', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Stats Card
+                  GlassCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Ваша статистика и бейджи', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                                  SizedBox(height: 2),
+                                  Text('Общие треки и совпадения вкусов', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: cAlpha(Colors.white, 0.08),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: cAlpha(Colors.white, 0.12)),
+                              ),
+                              child: Column(
+                                children: [
+                                  const Text('БЕЙДЖИ', style: TextStyle(color: Colors.white54, fontSize: 9.5, fontWeight: FontWeight.w700, letterSpacing: 1)),
+                                  Text('$unlocked / ${badges.length}', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        GridView.count(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: 2.15,
+                          children: [
+                            _metricBox('Треков', '$totalTracks'),
+                            _metricBox('Совпадений', '${matches.length}'),
+                            _metricBox('Прослушиваний', '$totalPlays'),
+                            _metricBox('Совместимость', '$compat%'),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // Wrapped Launcher Card
+                  TapScale(
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CoupleWrappedScreen(ctrl: ctrl))),
+                    child: Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: [cAlpha(p.c1, 0.42), cAlpha(p.c2, 0.28)]),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: cAlpha(p.c2, 0.45)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('ELYSION WRAPPED', style: TextStyle(color: Colors.white70, fontSize: 10.5, letterSpacing: 1.5, fontWeight: FontWeight.w800)),
+                                SizedBox(height: 4),
+                                Text('Итоги вашей пары', style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900)),
+                                SizedBox(height: 3),
+                                Text('Сторис: минуты, Топ-5 артистов и карточка пары', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: cAlpha(Colors.white, 0.18)),
+                            child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 24),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+                  const Text('Наши моменты', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 10),
+                  if (notes.isEmpty)
+                    GlassCard(
+                      padding: const EdgeInsets.all(18),
+                      child: const Text('Нажми на любом треке → «Оставить заметку», чтобы сохранить ваш момент', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 13)),
+                    )
+                  else
+                    ...notes.map((t) => Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: TapScale(
+                            onTap: () => ctrl.playFromList(ctrl.allTracks, ctrl.allTracks.indexOf(t), source: 'Наши моменты'),
+                            child: GlassCard(
+                              padding: const EdgeInsets.all(12),
+                              radius: 18,
+                              child: Row(
+                                children: [
+                                  ElysionCover(url: t.coverUrl, size: 46, radius: 10),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14)),
+                                        const SizedBox(height: 2),
+                                        Text('«${t.noteText}»', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.c2, fontSize: 12.5, fontStyle: FontStyle.italic)),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )),
+
+                  const SizedBox(height: 20),
+                  const Text('Коллекция бейджей пары', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 10),
+                  ...badges.map((b) {
+                    final done = b.$4 >= b.$5;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: GlassCard(
+                        padding: const EdgeInsets.all(14),
+                        radius: 20,
+                        borderColor: done ? cAlpha(p.c2, 0.35) : null,
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: done ? cAlpha(p.c2, 0.22) : cAlpha(Colors.white, 0.06),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Icon(b.$3, color: done ? p.c2 : Colors.white38, size: 22),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(b.$1, style: TextStyle(color: done ? Colors.white : Colors.white60, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                  const SizedBox(height: 2),
+                                  Text(b.$2, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                            Text('${b.$4} / ${b.$5}', style: TextStyle(color: done ? Colors.white : Colors.white54, fontWeight: FontWeight.w800, fontSize: 13)),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _metricBox(String label, String val) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: cAlpha(Colors.white, 0.06),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: cAlpha(Colors.white, 0.08)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(label, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            const SizedBox(height: 2),
+            Text(val, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+          ],
+        ),
+      );
+}
+
 class CoupleWrappedScreen extends StatefulWidget {
   final ElysionController ctrl;
   const CoupleWrappedScreen({super.key, required this.ctrl});
@@ -31,7 +285,7 @@ class _CoupleWrappedScreenState extends State<CoupleWrappedScreen> {
     final roma = ctrl.profiles['he'];
     final masha = ctrl.profiles['she'];
     final topArtists = ctrl.topArtists.take(3).toList();
-    final totalHours = (((roma?.totalPlays ?? 0) + (masha?.totalPlays ?? 0)) * 3.1 / 60).round();
+    final totalHours = ctrl.listeningHoursFor(roma) + ctrl.listeningHoursFor(masha);
 
     final slides = <Widget>[
       _slide(
@@ -63,7 +317,7 @@ class _CoupleWrappedScreenState extends State<CoupleWrappedScreen> {
         p: p,
       ),
       _slide(
-        title: 'Открытия от ${ctrl.partnerName}',
+        title: 'Открытия от ${ctrl.partnerGenitive}',
         big: '${ctrl.partnerDiscoveryTracks.length}',
         sub: 'треков, которые любит ${ctrl.partnerName}, но ты ещё не лайкнул',
         p: p,
@@ -116,10 +370,7 @@ class _CoupleWrappedScreenState extends State<CoupleWrappedScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close_rounded, color: Colors.white),
-                    ),
+                    IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded, color: Colors.white)),
                   ],
                 ),
               ),
@@ -168,11 +419,12 @@ class PartnerProfileScreen extends StatelessWidget {
         final p = ctrl.palette;
         final partner = ctrl.partnerProfile;
         final pName = ctrl.partnerName;
+        final pGen = ctrl.partnerGenitive;
         final likes = ctrl.partnerLikedTracks;
         final pinned = partner?.pinnedTrackId != null
             ? ctrl.allTracks.cast<Track?>().firstWhere((t) => t?.id == partner!.pinnedTrackId, orElse: () => null)
             : null;
-        final hours = ((partner?.totalPlays ?? 0) * 3.1 / 60).round();
+        final hours = ctrl.listeningHoursFor(partner);
 
         return Scaffold(
           backgroundColor: kBgDark,
@@ -180,7 +432,7 @@ class PartnerProfileScreen extends StatelessWidget {
             c1: p.c1,
             c2: p.c2,
             child: ListView(
-              padding: const EdgeInsets.only(bottom: 40),
+              padding: const EdgeInsets.only(bottom: 44),
               children: [
                 SizedBox(
                   height: 250,
@@ -190,14 +442,14 @@ class PartnerProfileScreen extends StatelessWidget {
                       if ((partner?.bannerUrl ?? '').isNotEmpty)
                         ElysionImage(url: partner!.bannerUrl, fit: BoxFit.cover)
                       else
-                        Container(decoration: BoxDecoration(gradient: LinearGradient(colors: [cAlpha(p.c1, 0.55), cAlpha(p.c2, 0.35), kBgDark], begin: Alignment.topLeft, end: Alignment.bottomRight))),
+                        Container(decoration: BoxDecoration(gradient: LinearGradient(colors: [cAlpha(p.c1, 0.45), cAlpha(p.c2, 0.25), Colors.transparent], begin: Alignment.topLeft, end: Alignment.bottomCenter))),
                       Container(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: [cAlpha(Colors.black, 0.35), Colors.transparent, kBgDark],
-                            stops: const [0.0, 0.45, 1.0],
+                            colors: [cAlpha(Colors.black, 0.30), Colors.transparent, cAlpha(kBgDark, 0.65), Colors.transparent],
+                            stops: const [0.0, 0.35, 0.85, 1.0],
                           ),
                         ),
                       ),
@@ -295,13 +547,13 @@ class PartnerProfileScreen extends StatelessWidget {
                         children: [
                           Expanded(
                             child: TapScale(
-                              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Лайки $pName', tracks: likes, onOpenTrackMenu: onOpenTrackMenu))),
+                              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PlaylistScreen(ctrl: ctrl, title: 'Лайки $pGen', tracks: likes, onOpenTrackMenu: onOpenTrackMenu))),
                               child: GlassCard(
                                 padding: const EdgeInsets.all(16),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('Лайки $pName', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
+                                    Text('Лайки $pGen', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
                                     const SizedBox(height: 4),
                                     Text('${likes.length} треков', style: const TextStyle(color: Colors.white60, fontSize: 12.5)),
                                   ],
@@ -312,19 +564,16 @@ class PartnerProfileScreen extends StatelessWidget {
                           const SizedBox(width: 12),
                           Expanded(
                             child: TapScale(
-                              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CoupleWrappedScreen(ctrl: ctrl))),
+                              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CoupleHubScreen(ctrl: ctrl))),
                               child: Container(
                                 padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(colors: [p.c1, p.c2]),
-                                  borderRadius: BorderRadius.circular(22),
-                                ),
+                                decoration: BoxDecoration(gradient: LinearGradient(colors: [p.c1, p.c2]), borderRadius: BorderRadius.circular(22)),
                                 child: const Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('Итоги 2.0', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
+                                    Text('Мы вдвоём', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
                                     SizedBox(height: 4),
-                                    Text('Мы вдвоём ✦', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                                    Text('Бейджи и Итоги ✦', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
                                   ],
                                 ),
                               ),

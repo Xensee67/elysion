@@ -6,8 +6,8 @@ enum TrackSortMode { defaultOrder, newest, title, artist, likedFirst }
 
 class Track {
   final String id;
-  final String title;
-  final String artist;
+  String title;
+  String artist;
   final String sourceRef;
   String? rawCoverUrl;
   final String addedBy;
@@ -72,8 +72,8 @@ class Track {
 
 class ElysionPlaylist {
   final String id;
-  final String name;
-  final String description;
+  String name;
+  String description;
   final String createdBy;
   String? coverUrl;
 

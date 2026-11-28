@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -727,6 +729,128 @@ class _TapScaleState extends State<TapScale> {
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutBack,
         child: widget.child,
+      ),
+    );
+  }
+}
+
+
+// Interactive Photo Crop / Zoom / Pan Editor (Avatar circle, Banner 16:9, Cover 1:1)
+class ImageCropScreen extends StatefulWidget {
+  final String dataUri;
+  final String title;
+  final double aspectRatio; // 1.0 for avatar/cover, 1.65 for banner
+  final bool circleMask;
+
+  const ImageCropScreen({
+    super.key,
+    required this.dataUri,
+    required this.title,
+    this.aspectRatio = 1.0,
+    this.circleMask = false,
+  });
+
+  @override
+  State<ImageCropScreen> createState() => _ImageCropScreenState();
+}
+
+class _ImageCropScreenState extends State<ImageCropScreen> {
+  final GlobalKey _cropKey = GlobalKey();
+  final TransformationController _tc = TransformationController();
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _tc.dispose();
+    super.dispose();
+  }
+
+  Future<void> _exportCrop() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final boundary = _cropKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary != null) {
+        final img = await boundary.toImage(pixelRatio: 2.0);
+        final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+        img.dispose();
+        if (byteData != null) {
+          final b64 = base64Encode(byteData.buffer.asUint8List());
+          if (mounted) Navigator.of(context).pop('data:image/png;base64,$b64');
+          return;
+        }
+      }
+    } catch (_) {}
+    if (mounted) Navigator.of(context).pop(widget.dataUri);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenW = MediaQuery.of(context).size.width;
+    final boxW = (screenW - 44).clamp(220.0, 360.0);
+    final boxH = boxW / widget.aspectRatio;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF07060A),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(null),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  ),
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _saving ? null : _exportCrop,
+                    child: Text(
+                      _saving ? '...' : 'Готово',
+                      style: const TextStyle(color: Color(0xFFFB5A68), fontSize: 15, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Spacer(),
+            Center(
+              child: Container(
+                width: boxW,
+                height: boxH,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(widget.circleMask ? boxW / 2 : 22),
+                  border: Border.all(color: cAlpha(Colors.white, 0.45), width: 1.8),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: RepaintBoundary(
+                  key: _cropKey,
+                  child: InteractiveViewer(
+                    transformationController: _tc,
+                    minScale: 1.0,
+                    maxScale: 4.5,
+                    boundaryMargin: const EdgeInsets.all(140),
+                    child: SizedBox(
+                      width: boxW,
+                      height: boxH,
+                      child: ElysionImage(url: widget.dataUri, width: boxW, height: boxH, fit: BoxFit.cover),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text('Двигай и масштабируй двумя пальцами', style: TextStyle(color: Colors.white54, fontSize: 13)),
+            const Spacer(),
+          ],
+        ),
       ),
     );
   }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Elysion Native v1.2 («Истинный облик») — Android 15 / OnePlus 15 Native Patcher:
-- Permanent keystore signing (com.elysion.native, versionCode 3, versionName "1.2")
+Elysion Native v1.3 («В погоне за эталоном») — Android 15 / OnePlus 15 Native Patcher:
+- Permanent keystore signing (com.elysion.native, versionCode 4, versionName "1.3")
 - Seamless Android 12-15 SplashScreen (eliminates white squircle frame completely)
 - Adaptive Icon (Coral Glass foreground + #09070B obsidian background)
 - Live Alerts MediaSession + Android 13+ POST_NOTIFICATIONS runtime request
@@ -37,8 +37,8 @@ if os.path.exists(kts_path):
     s = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.elysion.native"', s)
     s = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 24', s)
     s = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', s)
-    s = re.sub(r'versionCode\s*=\s*[^\n]+', 'versionCode = 3', s)
-    s = re.sub(r'versionName\s*=\s*[^\n]+', 'versionName = "1.2"', s)
+    s = re.sub(r'versionCode\s*=\s*[^\n]+', 'versionCode = 4', s)
+    s = re.sub(r'versionName\s*=\s*[^\n]+', 'versionName = "1.3"', s)
     if has_keystore and 'elysion.keystore' not in s:
         signing_kts = """    signingConfigs {
         create("release") {
@@ -52,15 +52,15 @@ if os.path.exists(kts_path):
         s = s.replace('buildTypes {', signing_kts, 1)
         s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
     with open(kts_path, 'w', encoding='utf-8') as f: f.write(s)
-    print("Patched build.gradle.kts -> com.elysion.native v1.2 (versionCode 3)")
+    print("Patched build.gradle.kts -> com.elysion.native v1.2 (versionCode 4)")
 elif os.path.exists(groovy_path):
     with open(groovy_path, 'r', encoding='utf-8') as f: s = f.read()
     s = re.sub(r'applicationId\s+["\'][^"\']+["\']', 'applicationId "com.elysion.native"', s)
     s = re.sub(r'minSdk\s+\S+', 'minSdk 24', s)
     s = re.sub(r'minSdkVersion\s+\S+', 'minSdkVersion 24', s)
     s = re.sub(r'targetSdk\s+\S+', 'targetSdk 35', s)
-    s = re.sub(r'versionCode\s+\S+', 'versionCode 3', s)
-    s = re.sub(r'versionName\s+\S+', 'versionName "1.2"', s)
+    s = re.sub(r'versionCode\s+\S+', 'versionCode 4', s)
+    s = re.sub(r'versionName\s+\S+', 'versionName "1.3"', s)
     if has_keystore and 'elysion.keystore' not in s:
         signing_groovy = """    signingConfigs {
         release {
@@ -871,4 +871,4 @@ for sub in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipm
 test_dir = os.path.join(ROOT, "test")
 if os.path.isdir(test_dir):
     shutil.rmtree(test_dir)
-print("ELYSION NATIVE ANDROID PATCH v1.2 COMPLETE!")
+print("ELYSION NATIVE ANDROID PATCH v1.3 COMPLETE!")

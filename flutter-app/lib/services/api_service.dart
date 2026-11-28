@@ -256,4 +256,61 @@ class ElysionApi {
     } catch (_) {}
     return const LyricsData(synced: [], plain: '');
   }
+
+  static Future<void> updatePlaylistMeta(String playlistId, Map<String, dynamic> fields) async {
+    final uri = Uri.parse('$kSupabaseUrl/rest/v1/playlists?id=eq.$playlistId');
+    await http.patch(uri, headers: _headers, body: jsonEncode(fields));
+  }
+
+  static Future<void> removeTrackFromPlaylist(String playlistId, String trackId) async {
+    final uri = Uri.parse('$kSupabaseUrl/rest/v1/playlist_tracks?playlist_id=eq.$playlistId&track_id=eq.$trackId');
+    await http.delete(uri, headers: _headers);
+  }
+
+  static Future<List<String>> searchCoverCandidates(String artist, String title) async {
+    final cleanA = artist.split(RegExp(r',|&|feat\.?|ft\.?', caseSensitive: false)).first.trim();
+    final q = Uri.encodeQueryComponent('$cleanA $title');
+    final out = <String>[];
+    try {
+      final res = await http.get(Uri.parse('https://api.deezer.com/search?q=$q&limit=6')).timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final j = jsonDecode(res.body) as Map<String, dynamic>;
+        for (final item in (j['data'] as List<dynamic>? ?? [])) {
+          final u = (item['album']?['cover_xl'] ?? item['album']?['cover_big'] ?? '').toString();
+          if (u.startsWith('http') && !out.contains(u)) out.add(u);
+        }
+      }
+    } catch (_) {}
+    try {
+      final res = await http.get(Uri.parse('https://itunes.apple.com/search?term=$q&entity=song&limit=6')).timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final j = jsonDecode(res.body) as Map<String, dynamic>;
+        for (final item in (j['results'] as List<dynamic>? ?? [])) {
+          final art = (item['artworkUrl100'] ?? '').toString();
+          if (art.startsWith('http')) {
+            final hd = art.replaceAll('100x100bb', '600x600bb');
+            if (!out.contains(hd)) out.add(hd);
+          }
+        }
+      }
+    } catch (_) {}
+    return out.take(9).toList();
+  }
+
+  static Future<String?> fetchArtistPhoto(String artistName) async {
+    final q = Uri.encodeQueryComponent(artistName.trim());
+    try {
+      final res = await http.get(Uri.parse('https://api.deezer.com/search/artist?q=$q&limit=1')).timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final j = jsonDecode(res.body) as Map<String, dynamic>;
+        final data = j['data'] as List<dynamic>?;
+        if (data != null && data.isNotEmpty) {
+          final pic = (data.first['picture_xl'] ?? data.first['picture_big'] ?? data.first['picture_medium'] ?? '').toString();
+          if (pic.startsWith('http')) return pic;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
 }

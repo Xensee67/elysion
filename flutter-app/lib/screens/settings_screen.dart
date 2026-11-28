@@ -1,3 +1,4 @@
+import '../services/native_bridge.dart';
 import 'package:flutter/material.dart';
 import '../services/audio_controller.dart';
 import '../theme/elysion_theme.dart';
@@ -204,7 +205,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                         const SizedBox(height: 18),
-                        const Text('Живой фон плеера (120 FPS)', style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w800)),
+                        const Text('Живой фон плеера', style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w800)),
                         const SizedBox(height: 2),
                         const Text('Адаптация под цвета обложки трека', style: TextStyle(color: Colors.white54, fontSize: 12)),
                         const SizedBox(height: 12),
@@ -334,9 +335,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(height: 14),
                         Row(
                           children: [
-                            Expanded(child: _fullActionBtn('Загрузить аватар', () => ctrl.updateProfileImage(isBanner: false))),
+                            Expanded(child: _fullActionBtn('Загрузить аватар', () async {
+      final raw = await NativeBridge.pickImageBase64();
+      if (raw == null || !mounted) return;
+      final cropped = await Navigator.of(context).push<String>(MaterialPageRoute(
+        builder: (_) => ImageCropScreen(dataUri: raw, title: 'Кадрирование аватара', aspectRatio: 1.0, circleMask: true),
+      ));
+      if (cropped != null) await ctrl.setProfileImageDirect(isBanner: false, base64Uri: cropped);
+    })),
                             const SizedBox(width: 10),
-                            Expanded(child: _fullActionBtn('Обложка профиля', () => ctrl.updateProfileImage(isBanner: true))),
+                            Expanded(child: _fullActionBtn('Обложка профиля', () async {
+      final raw = await NativeBridge.pickImageBase64();
+      if (raw == null || !mounted) return;
+      final cropped = await Navigator.of(context).push<String>(MaterialPageRoute(
+        builder: (_) => ImageCropScreen(dataUri: raw, title: 'Кадрирование обложки профиля', aspectRatio: 1.65, circleMask: false),
+      ));
+      if (cropped != null) await ctrl.setProfileImageDirect(isBanner: true, base64Uri: cropped);
+    })),
                           ],
                         ),
                         const SizedBox(height: 10),

@@ -90,7 +90,13 @@ class ElysionController extends ChangeNotifier {
   String playerBgMode = 'silk'; // 'mesh' | 'silk' | 'bloom' | 'static'
   String waveBgStyle = 'silk'; // 'silk' | 'aurora' | 'pulsar'
   String waveScenario = 'couple'; // 'couple' | 'drive' | 'partner' | 'forgotten'
-  String waveBalance = '50-50'; // '50-50' | 'mine' | 'partner'
+  String waveBalance = '50-50'; // '50-50' | 'mine' | 'partner' | 'matches'
+  String waveChar = 'all'; // 'all' | 'liked' | 'forgotten' | 'discovery'
+  String waveVibe = 'any'; // 'any' | 'night' | 'drive' | 'chill'
+  bool infiniteWave = true;
+  bool usedSlowed = false;
+  bool usedJam = false;
+  final Map<String, String> artistPhotoCache = {};
   String? waveSeedTrackId;
   String? waveSeedTitle;
 
@@ -175,6 +181,14 @@ class ElysionController extends ChangeNotifier {
   UserProfile? get myProfile => profiles[currentUser ?? 'he'];
   UserProfile? get partnerProfile => profiles[(currentUser ?? 'he') == 'he' ? 'she' : 'he'];
   String get partnerName => (currentUser ?? 'he') == 'he' ? 'Маша' : 'Рома';
+  String get partnerGenitive => (currentUser ?? 'he') == 'he' ? 'Маши' : 'Ромы';
+
+  int listeningHoursFor(UserProfile? prof) {
+    if (prof == null) return 0;
+    final secSum = prof.artistSec.values.fold<int>(0, (s, v) => s + v);
+    if (secSum > 0) return (secSum / 3600.0).round();
+    return ((prof.totalPlays * 180) / 3600.0).round();
+  }
 
   List<Track> get likedTracks => allTracks.where((t) => t.isLikedBy(currentUser ?? 'he')).toList();
   List<Track> get partnerLikedTracks => allTracks.where((t) => t.isLikedBy((currentUser ?? 'he') == 'he' ? 'she' : 'he')).toList();
@@ -269,6 +283,16 @@ class ElysionController extends ChangeNotifier {
     parallaxEnabled = prefs.getBool('elysion_parallax') ?? true;
     eqPreset = prefs.getString('elysion_eq') ?? 'normal';
     recentSearches = prefs.getStringList('elysion_recent_search') ?? [];
+    infiniteWave = prefs.getBool('elysion_infinite_wave') ?? true;
+    usedSlowed = prefs.getBool('elysion_used_slowed') ?? false;
+    usedJam = prefs.getBool('elysion_used_jam') ?? false;
+    final rawArtistPics = prefs.getString('elysion_artist_photos');
+    if (rawArtistPics != null) {
+      try {
+        final d = jsonDecode(rawArtistPics) as Map<String, dynamic>;
+        d.forEach((k, v) { if (v is String && v.isNotEmpty) artistPhotoCache[k] = v; });
+      } catch (_) {}
+    }
     final savedHist = prefs.getStringList('elysion_history') ?? [];
     playHistoryIds.addAll(savedHist);
     final rawCounts = prefs.getString('elysion_play_counts');
@@ -309,6 +333,22 @@ class ElysionController extends ChangeNotifier {
 
     await refreshLibrary();
     await applyEqPreset(eqPreset, persist: false);
+    final lastId = prefs.getString('elysion_last_track_id');
+    if (lastId != null && allTracks.isNotEmpty) {
+      final idx = allTracks.indexWhere((t) => t.id == lastId);
+      if (idx >= 0) {
+        queue = List.from(allTracks);
+        currentIndex = idx;
+        queueSource = 'Вся коллекция';
+        final t = allTracks[idx];
+        audioHandler.setCurrentMediaItem(t);
+        ElysionApi.extractCover4Colors(t.coverUrl, palette.c1, palette.c2).then((cols) {
+          if (currentTrack?.id == t.id) { coverColors4 = cols; notifyListeners(); }
+        });
+        notifyListeners();
+      }
+    }
+    _prefetchTopArtistPhotos();
 
     final initAct = await NativeBridge.getInitialAction();
     if (initAct != null) {
@@ -554,7 +594,7 @@ class ElysionController extends ChangeNotifier {
               name: e.key,
               trackCount: e.value,
               listenSec: secMap[e.key] ?? 0,
-              coverUrl: covers[e.key] ?? '',
+              coverUrl: artistPhotoCache[e.key] ?? covers[e.key] ?? '',
             ))
         .toList();
     list.sort((a, b) {
@@ -586,6 +626,7 @@ class ElysionController extends ChangeNotifier {
     playCounts[t.id] = (playCounts[t.id] ?? 0) + 1;
     SharedPreferences.getInstance().then((prefs) {
       prefs.setStringList('elysion_history', playHistoryIds);
+      prefs.setString('elysion_last_track_id', t.id);
       prefs.setString('elysion_play_counts', jsonEncode(playCounts));
     });
 
@@ -661,6 +702,11 @@ class ElysionController extends ChangeNotifier {
       currentIndex++;
     } else if (repeatMode == 1) {
       currentIndex = 0;
+    } else if (infiniteWave && allTracks.isNotEmpty) {
+      final pool = allTracks.where((x) => !_recentPlayedIds.contains(x.id)).toList();
+      final pick = (pool.isNotEmpty ? pool : allTracks)[Random().nextInt((pool.isNotEmpty ? pool : allTracks).length)];
+      queue.add(pick);
+      currentIndex = queue.length - 1;
     } else {
       return;
     }
@@ -691,6 +737,10 @@ class ElysionController extends ChangeNotifier {
 
   Future<void> setSpeed(double s) async {
     playbackSpeed = s;
+    if ((s - 0.85).abs() < 0.05 && !usedSlowed) {
+      usedSlowed = true;
+      SharedPreferences.getInstance().then((p) => p.setBool('elysion_used_slowed', true));
+    }
     await player.setSpeed(s);
     notifyListeners();
   }
@@ -829,10 +879,12 @@ class ElysionController extends ChangeNotifier {
   }
 
   // WAVE 4.0 ENGINE
-  void startWave({String? scenario, String? balance, Track? seedTrack}) {
+  void startWave({String? scenario, String? balance, String? charMode, String? vibeMode, Track? seedTrack}) {
     if (allTracks.isEmpty) return;
     if (scenario != null) waveScenario = scenario;
     if (balance != null) waveBalance = balance;
+    if (charMode != null) waveChar = charMode;
+    if (vibeMode != null) waveVibe = vibeMode;
     waveSeedTrackId = seedTrack?.id;
     waveSeedTitle = seedTrack?.title;
 
@@ -857,6 +909,11 @@ class ElysionController extends ChangeNotifier {
       if (waveBalance == 'mine' && myLike) s += 3.2;
       if (waveBalance == 'partner' && pLike) s += 3.2;
       if (waveBalance == '50-50' && (myLike || pLike)) s += 2.2;
+      if (waveBalance == 'matches') { s += t.isMatch ? 6.0 : -3.0; }
+      if (waveChar == 'liked' && myLike) s += 3.0;
+      if (waveChar == 'forgotten' && !_recentPlayedIds.contains(t.id)) s += 3.2;
+      if (waveChar == 'discovery' && pLike && !myLike) s += 4.2;
+      if (waveVibe != 'any' && t.mood == waveVibe) s += 3.5;
       if (t.isMatch) s += 1.6;
 
       if (waveScenario == 'couple') {
@@ -893,7 +950,7 @@ class ElysionController extends ChangeNotifier {
 
     final label = seedTrack != null
         ? 'Волна по треку · ${seedTrack.title}'
-        : 'Наша волна · ${waveScenario == 'partner' ? 'Вкус $partnerName' : waveBalance}';
+        : 'Наша волна · ${waveScenario == 'partner' ? 'Вкус $partnerGenitive' : waveBalance}';
     playFromList(list, 0, source: label);
   }
 
@@ -915,6 +972,10 @@ class ElysionController extends ChangeNotifier {
     if (jamConnected) {
       await jam.disconnect();
     } else {
+      if (!usedJam) {
+        usedJam = true;
+        SharedPreferences.getInstance().then((p) => p.setBool('elysion_used_jam', true));
+      }
       await jam.connect(presenceKey: 'native_${currentUser ?? 'he'}');
     }
   }
@@ -1027,6 +1088,163 @@ class ElysionController extends ChangeNotifier {
     if (currentTrack?.id == t.id) currentLyrics = data;
     lyricsLoading = false;
     notifyListeners();
+  }
+
+
+  void _prefetchTopArtistPhotos() async {
+    final names = topArtists.take(12).map((a) => a.name).toList();
+    bool changed = false;
+    for (final name in names) {
+      if (artistPhotoCache.containsKey(name)) continue;
+      final url = await ElysionApi.fetchArtistPhoto(name);
+      if (url != null && url.isNotEmpty) {
+        artistPhotoCache[name] = url;
+        changed = true;
+      }
+    }
+    if (changed) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('elysion_artist_photos', jsonEncode(artistPhotoCache));
+      notifyListeners();
+    }
+  }
+
+  Future<String?> ensureArtistPhoto(String name) async {
+    if (artistPhotoCache.containsKey(name)) return artistPhotoCache[name];
+    final url = await ElysionApi.fetchArtistPhoto(name);
+    if (url != null && url.isNotEmpty) {
+      artistPhotoCache[name] = url;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('elysion_artist_photos', jsonEncode(artistPhotoCache));
+      notifyListeners();
+    }
+    return url;
+  }
+
+  Future<void> setProfileImageDirect({required bool isBanner, required String base64Uri}) async {
+    final u = currentUser ?? 'he';
+    if (isBanner) {
+      profiles[u]?.bannerUrl = base64Uri;
+      notifyListeners();
+      await ElysionApi.updateProfileFields(u, {'banner_url': base64Uri});
+    } else {
+      profiles[u]?.avatarUrl = base64Uri;
+      notifyListeners();
+      await ElysionApi.updateProfileFields(u, {'avatar_url': base64Uri});
+    }
+  }
+
+  void queuePlayNext(Track t) {
+    haptic();
+    if (queue.isEmpty || currentIndex < 0) {
+      playFromList([t], 0, source: 'Очередь');
+      return;
+    }
+    queue.insert((currentIndex + 1).clamp(0, queue.length), t);
+    notifyListeners();
+  }
+
+  void queueAddEnd(Track t) {
+    haptic();
+    if (queue.isEmpty) {
+      playFromList([t], 0, source: 'Очередь');
+      return;
+    }
+    queue.add(t);
+    notifyListeners();
+  }
+
+  void reorderQueue(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= queue.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    newIndex = newIndex.clamp(0, queue.length - 1);
+    final curId = currentTrack?.id;
+    final item = queue.removeAt(oldIndex);
+    queue.insert(newIndex, item);
+    if (curId != null) {
+      final ni = queue.indexWhere((x) => x.id == curId);
+      if (ni >= 0) currentIndex = ni;
+    }
+    notifyListeners();
+  }
+
+  Future<void> setInfiniteWave(bool val) async {
+    infiniteWave = val;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('elysion_infinite_wave', val);
+    notifyListeners();
+  }
+
+  Future<void> nudgeLyricOffset(double deltaSec) async {
+    final t = currentTrack;
+    if (t == null) return;
+    haptic();
+    t.lyricOffset = ((t.lyricOffset + deltaSec) * 10).round() / 10.0;
+    notifyListeners();
+    try {
+      await ElysionApi.updateTrackFields(t.id, {'lyric_offset': t.lyricOffset});
+    } catch (_) {}
+  }
+
+  Future<void> renameTrack(Track t, String newTitle, String newArtist) async {
+    t.title = newTitle.trim().isEmpty ? t.title : newTitle.trim();
+    t.artist = newArtist.trim().isEmpty ? t.artist : newArtist.trim();
+    if (currentTrack?.id == t.id) audioHandler.setCurrentMediaItem(t);
+    notifyListeners();
+    try {
+      await ElysionApi.updateTrackFields(t.id, {'title': t.title, 'artist': t.artist});
+    } catch (_) {}
+  }
+
+  Future<void> setTrackCoverUrl(Track t, String url) async {
+    t.rawCoverUrl = url;
+    if (currentTrack?.id == t.id) {
+      audioHandler.setCurrentMediaItem(t);
+      ElysionApi.extractCover4Colors(t.coverUrl, palette.c1, palette.c2).then((cols) {
+        if (currentTrack?.id == t.id) { coverColors4 = cols; notifyListeners(); }
+      });
+    }
+    notifyListeners();
+    try {
+      await ElysionApi.updateTrackFields(t.id, {'cover_url': url});
+    } catch (_) {}
+  }
+
+  Future<void> batchLikeTracks(List<String> trackIds) async {
+    final u = currentUser ?? 'he';
+    final byId = {for (final t in allTracks) t.id: t};
+    for (final id in trackIds) {
+      final t = byId[id];
+      if (t == null) continue;
+      if (u == 'he') { t.likedHe = true; } else { t.likedShe = true; }
+      ElysionApi.updateTrackLike(id, u, true);
+    }
+    notifyListeners();
+  }
+
+  Future<void> batchDeleteTracks(List<String> trackIds) async {
+    final set = trackIds.toSet();
+    allTracks.removeWhere((t) => set.contains(t.id));
+    queue.removeWhere((t) => set.contains(t.id));
+    notifyListeners();
+    for (final id in trackIds) {
+      try { await ElysionApi.deleteTrack(id); } catch (_) {}
+    }
+  }
+
+  Future<void> updatePlaylistInfo(ElysionPlaylist pl, {String? name, String? description, String? coverBase64}) async {
+    final fields = <String, dynamic>{};
+    if (name != null && name.trim().isNotEmpty) { pl.name = name.trim(); fields['name'] = pl.name; }
+    if (description != null) { pl.description = description.trim(); fields['description'] = pl.description; }
+    if (coverBase64 != null) { pl.coverUrl = coverBase64; fields['cover_url'] = coverBase64; }
+    notifyListeners();
+    if (fields.isNotEmpty) await ElysionApi.updatePlaylistMeta(pl.id, fields);
+  }
+
+  Future<void> removeTrackFromPlaylist(ElysionPlaylist pl, String trackId) async {
+    playlistTrackIds[pl.id]?.remove(trackId);
+    notifyListeners();
+    await ElysionApi.removeTrackFromPlaylist(pl.id, trackId);
   }
 
   @override

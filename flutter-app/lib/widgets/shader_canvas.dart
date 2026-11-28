@@ -41,7 +41,9 @@ class _NativeShaderPlayerBgState extends State<NativeShaderPlayerBg> with Single
     try {
       final prog = await ui.FragmentProgram.fromAsset('shaders/player_mesh.frag');
       if (mounted) setState(() => _program = prog);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('player_mesh shader load error: $e');
+    }
   }
 
   void _onTick() {
@@ -49,12 +51,11 @@ class _NativeShaderPlayerBgState extends State<NativeShaderPlayerBg> with Single
     final dt = ((now.difference(_lastTick).inMicroseconds) / 1e6).clamp(0.004, 0.05);
     _lastTick = now;
     _phase = (_phase + dt * (widget.playing ? 0.92 : 0.30)) % 628.3185;
-    // Silky ~650ms color transition between tracks
     final lf = (dt * 2.1).clamp(0.0, 1.0);
     for (int i = 0; i < 4; i++) {
       _cur[i] = Color.lerp(_cur[i], widget.colors4[i], lf) ?? widget.colors4[i];
     }
-    final targetDim = widget.dimmed ? 0.56 : 1.0;
+    final targetDim = widget.dimmed ? 0.54 : 1.0;
     _dimCur += (targetDim - _dimCur) * (dt * 4.5).clamp(0.0, 1.0);
   }
 
@@ -84,7 +85,7 @@ class _NativeShaderPlayerBgState extends State<NativeShaderPlayerBg> with Single
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [cAlpha(_cur[0], 0.45), kBgDark, cAlpha(_cur[1], 0.35)],
+            colors: [cAlpha(_cur[0], 0.48), kBgDark, cAlpha(_cur[1], 0.38)],
           ),
         ),
       );
@@ -95,7 +96,7 @@ class _NativeShaderPlayerBgState extends State<NativeShaderPlayerBg> with Single
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, __) => CustomPaint(
-          painter: _PlayerShaderPainter(_program!, _phase, modeFloat, _dimCur, _cur),
+          painter: _PlayerShaderPainter(_program!, _phase, _dimCur, modeFloat, _cur),
           size: Size.infinite,
         ),
       ),
@@ -106,21 +107,22 @@ class _NativeShaderPlayerBgState extends State<NativeShaderPlayerBg> with Single
 class _PlayerShaderPainter extends CustomPainter {
   final ui.FragmentProgram prog;
   final double time;
-  final double mode;
   final double dim;
+  final double mode;
   final List<Color> cols;
 
-  _PlayerShaderPainter(this.prog, this.time, this.mode, this.dim, this.cols);
+  _PlayerShaderPainter(this.prog, this.time, this.dim, this.mode, this.cols);
 
   @override
   void paint(Canvas canvas, Size size) {
     final s = prog.fragmentShader();
     int i = 0;
+    // EXACT match with player_mesh.frag: u_res(2), u_time(1), u_dim(1), u_mode(1), u_c0..u_c3(12) = 17 floats
     s.setFloat(i++, size.width);
     s.setFloat(i++, size.height);
     s.setFloat(i++, time);
-    s.setFloat(i++, mode);
     s.setFloat(i++, dim);
+    s.setFloat(i++, mode);
     for (int c = 0; c < 4; c++) {
       final col = cols[c];
       s.setFloat(i++, col.r);
@@ -171,7 +173,9 @@ class _NativeShaderWaveBgState extends State<NativeShaderWaveBg> with SingleTick
     try {
       final prog = await ui.FragmentProgram.fromAsset('shaders/wave_bg.frag');
       if (mounted) setState(() => _program = prog);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('wave_bg shader load error: $e');
+    }
   }
 
   void _onTick() {
@@ -194,14 +198,21 @@ class _NativeShaderWaveBgState extends State<NativeShaderWaveBg> with SingleTick
   @override
   Widget build(BuildContext context) {
     if (_program == null) {
-      return Container(color: kBgDark);
+      return Container(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            radius: 1.2,
+            colors: [cAlpha(_cur[0], 0.45), cAlpha(_cur[1], 0.25), kBgDark],
+          ),
+        ),
+      );
     }
     final styleFloat = widget.style == 'aurora' ? 1.0 : (widget.style == 'pulsar' ? 2.0 : 0.0);
     return RepaintBoundary(
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, __) => CustomPaint(
-          painter: _WaveShaderPainter(_program!, _phase, styleFloat, widget.playing ? 0.65 : 0.25, _cur),
+          painter: _WaveShaderPainter(_program!, _phase, widget.playing ? 0.65 : 0.28, styleFloat, _cur),
           size: Size.infinite,
         ),
       ),
@@ -212,22 +223,23 @@ class _NativeShaderWaveBgState extends State<NativeShaderWaveBg> with SingleTick
 class _WaveShaderPainter extends CustomPainter {
   final ui.FragmentProgram prog;
   final double time;
-  final double style;
   final double energy;
+  final double style;
   final List<Color> cols;
 
-  _WaveShaderPainter(this.prog, this.time, this.style, this.energy, this.cols);
+  _WaveShaderPainter(this.prog, this.time, this.energy, this.style, this.cols);
 
   @override
   void paint(Canvas canvas, Size size) {
     final s = prog.fragmentShader();
     int i = 0;
+    // EXACT match with wave_bg.frag: u_res(2), u_time(1), u_energy(1), u_style(1), u_c1..u_c3(9) = 14 floats
     s.setFloat(i++, size.width);
     s.setFloat(i++, size.height);
     s.setFloat(i++, time);
-    s.setFloat(i++, style);
     s.setFloat(i++, energy);
-    for (int c = 0; c < 4; c++) {
+    s.setFloat(i++, style);
+    for (int c = 0; c < 3; c++) {
       final col = cols[c];
       s.setFloat(i++, col.r);
       s.setFloat(i++, col.g);
