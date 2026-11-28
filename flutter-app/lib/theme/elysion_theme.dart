@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-const String elysionNativeVersion = 'v1.0';
-const String elysionNativeVersionName = 'Нативный рассвет';
+const String elysionNativeVersion = 'v1.1';
+const String elysionNativeVersionName = 'Полный спектр';
 
 class NativeChangelogItem {
   final String version;
@@ -12,9 +12,14 @@ class NativeChangelogItem {
 
 const List<NativeChangelogItem> elysionNativeChangelog = [
   NativeChangelogItem(
+    'v1.1',
+    'Полный спектр',
+    'Новый облик «Золотой рассвет» (иконка и заставка), настоящие 120 FPS GLSL-шейдеры плеера с 4 цветами из обложки (Облачный Mesh, Шёлковый Mesh, OLED-гало), полноценная вкладка «Волна 4.0» (Шёлк, Сияние, Пульсар + живая адаптация на скипы и «Волна по треку»), нативный Live Jam 2.0 с синхронизацией с iPhone Маши, умный офлайн-кэш треков, Hero-перелёт обложки, таймер сна, скорость Slowed/Speed Up, меню треков и экран «Мы вдвоём» с Итогами 2.0.',
+  ),
+  NativeChangelogItem(
     'v1.0',
     'Нативный рассвет',
-    'Первый нативный релиз Elysion на Flutter (120 FPS Impeller): аппаратный фоновый звук на ExoPlayer с Live Alerts и Bluetooth-управлением, общая облачная база с iPhone PWA, все 8 акцентных палитр, Библиотека, Поиск, Карточка артиста с Топ-5 треков, Профиль «Бенто-люкс» и полноэкранный плеер с 120 FPS Mesh-градиентом и плавным синхронизированным текстом.',
+    'Первый нативный релиз Elysion на Flutter (120 FPS Impeller): аппаратный фоновый звук на ExoPlayer с Live Alerts и Bluetooth-управлением, общая облачная база с iPhone PWA, 8 палитр, Библиотека, Поиск, Карточка артиста, Профиль и полноэкранный плеер.',
   ),
 ];
 
@@ -40,9 +45,8 @@ const List<ElysionPalette> elysionPalettes = [
   ElysionPalette('obsidian-silver', 'Обсидиан × Серебро', Color(0xFF475569), Color(0xFF94A3B8), Color(0xFF334155)),
 ];
 
-ElysionPalette paletteById(String id) {
-  return elysionPalettes.firstWhere((p) => p.id == id, orElse: () => elysionPalettes.first);
-}
+ElysionPalette paletteById(String id) =>
+    elysionPalettes.firstWhere((p) => p.id == id, orElse: () => elysionPalettes.first);
 
 const Color kBgDark = Color(0xFF07040F);
 const Color kCardGlass = Color(0x14FFFFFF);

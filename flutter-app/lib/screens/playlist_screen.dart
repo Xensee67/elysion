@@ -21,8 +21,7 @@ class PlaylistDetailScreen extends StatelessWidget {
         return Scaffold(
           backgroundColor: kBgDark,
           appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
+            backgroundColor: Colors.transparent, elevation: 0,
             title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
             actions: [
               if (tracks.isNotEmpty)
@@ -44,12 +43,10 @@ class PlaylistDetailScreen extends StatelessWidget {
                   itemBuilder: (_, i) {
                     final t = tracks[i];
                     return TrackRowTile(
-                      track: t,
-                      activeUser: user,
-                      isPlaying: ctrl.currentTrack?.id == t.id,
-                      accentColor: pal.c2,
+                      track: t, activeUser: user, isPlaying: ctrl.currentTrack?.id == t.id, accentColor: pal.c2,
                       onTap: () => ctrl.playTrack(t, customQueue: tracks, contextLabel: title),
                       onLike: () => ctrl.toggleLike(t),
+                      onMore: () => showTrackOptionsSheet(context, ctrl, t),
                     );
                   },
                 ),

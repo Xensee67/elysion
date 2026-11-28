@@ -24,8 +24,8 @@ class ArtistScreen extends StatelessWidget {
 
         final topRanked = List<Track>.from(tracks)
           ..sort((a, b) {
-            final sa = (ctrl.localTrackPlays[a.id] ?? 0) + (a.isMatch ? 3 : (a.isLikedBy(user) ? 1 : 0));
-            final sb = (ctrl.localTrackPlays[b.id] ?? 0) + (b.isMatch ? 3 : (b.isLikedBy(user) ? 1 : 0));
+            final sa = (ctrl.trackStats[a.id]?['plays'] ?? 0) + (a.isMatch ? 3 : (a.isLikedBy(user) ? 1 : 0));
+            final sb = (ctrl.trackStats[b.id]?['plays'] ?? 0) + (b.isMatch ? 3 : (b.isLikedBy(user) ? 1 : 0));
             return sb.compareTo(sa);
           });
         final top5 = topRanked.take(5).toList();
@@ -62,8 +62,7 @@ class ArtistScreen extends StatelessWidget {
                                 onTap: () => Navigator.of(context).pop(),
                                 borderRadius: BorderRadius.circular(999),
                                 child: Container(
-                                  width: 40,
-                                  height: 40,
+                                  width: 40, height: 40,
                                   decoration: BoxDecoration(color: cAlpha(Colors.black, 0.45), shape: BoxShape.circle, border: Border.all(color: cAlpha(Colors.white, 0.16))),
                                   child: const Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
                                 ),
@@ -100,18 +99,11 @@ class ArtistScreen extends StatelessWidget {
                       children: [
                         Expanded(
                           child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: kBgDark,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: const StadiumBorder(),
-                            ),
-                            onPressed: tracks.isEmpty
-                                ? null
-                                : () {
-                                    ctrl.playTrack(tracks.first, customQueue: tracks, contextLabel: artistName);
-                                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullPlayerSheet(ctrl: ctrl)));
-                                  },
+                            style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: kBgDark, padding: const EdgeInsets.symmetric(vertical: 14), shape: const StadiumBorder()),
+                            onPressed: tracks.isEmpty ? null : () {
+                              ctrl.playTrack(tracks.first, customQueue: tracks, contextLabel: artistName);
+                              Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullPlayerSheet(ctrl: ctrl)));
+                            },
                             icon: const Icon(Icons.play_arrow_rounded, size: 20),
                             label: const Text('Слушать', style: TextStyle(fontWeight: FontWeight.w800)),
                           ),
@@ -119,19 +111,12 @@ class ArtistScreen extends StatelessWidget {
                         const SizedBox(width: 10),
                         Expanded(
                           child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              side: BorderSide(color: cAlpha(Colors.white, 0.18)),
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: const StadiumBorder(),
-                            ),
-                            onPressed: tracks.isEmpty
-                                ? null
-                                : () {
-                                    final shuffled = List<Track>.from(tracks)..shuffle();
-                                    ctrl.playTrack(shuffled.first, customQueue: shuffled, contextLabel: 'Микс · $artistName');
-                                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullPlayerSheet(ctrl: ctrl)));
-                                  },
+                            style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: BorderSide(color: cAlpha(Colors.white, 0.18)), padding: const EdgeInsets.symmetric(vertical: 14), shape: const StadiumBorder()),
+                            onPressed: tracks.isEmpty ? null : () {
+                              final sh = List<Track>.from(tracks)..shuffle();
+                              ctrl.playTrack(sh.first, customQueue: sh, contextLabel: 'Микс · $artistName');
+                              Navigator.of(context).push(MaterialPageRoute(builder: (_) => FullPlayerSheet(ctrl: ctrl)));
+                            },
                             icon: const Icon(Icons.auto_awesome_rounded, size: 18),
                             label: const Text('Микс', style: TextStyle(fontWeight: FontWeight.w700)),
                           ),
@@ -144,13 +129,10 @@ class ArtistScreen extends StatelessWidget {
                       const SizedBox(height: 10),
                       for (int i = 0; i < top5.length; i++) ...[
                         TrackRowTile(
-                          track: top5[i],
-                          activeUser: user,
-                          isPlaying: ctrl.currentTrack?.id == top5[i].id,
-                          accentColor: pal.c2,
-                          rankNumber: i + 1,
+                          track: top5[i], activeUser: user, isPlaying: ctrl.currentTrack?.id == top5[i].id, accentColor: pal.c2, rankNumber: i + 1,
                           onTap: () => ctrl.playTrack(top5[i], customQueue: top5, contextLabel: 'Топ · $artistName'),
                           onLike: () => ctrl.toggleLike(top5[i]),
+                          onMore: () => showTrackOptionsSheet(context, ctrl, top5[i]),
                         ),
                         const SizedBox(height: 8),
                       ],
@@ -160,12 +142,10 @@ class ArtistScreen extends StatelessWidget {
                     const SizedBox(height: 10),
                     for (final t in tracks) ...[
                       TrackRowTile(
-                        track: t,
-                        activeUser: user,
-                        isPlaying: ctrl.currentTrack?.id == t.id,
-                        accentColor: pal.c2,
+                        track: t, activeUser: user, isPlaying: ctrl.currentTrack?.id == t.id, accentColor: pal.c2,
                         onTap: () => ctrl.playTrack(t, customQueue: tracks, contextLabel: artistName),
                         onLike: () => ctrl.toggleLike(t),
+                        onMore: () => showTrackOptionsSheet(context, ctrl, t),
                       ),
                       const SizedBox(height: 8),
                     ],
@@ -181,11 +161,7 @@ class ArtistScreen extends StatelessWidget {
 
   Widget _statPill(String text, Color textColor) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
-          color: cAlpha(Colors.black, 0.45),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: cAlpha(Colors.white, 0.16)),
-        ),
+        decoration: BoxDecoration(color: cAlpha(Colors.black, 0.45), borderRadius: BorderRadius.circular(999), border: Border.all(color: cAlpha(Colors.white, 0.16))),
         child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textColor)),
       );
 }

@@ -13,8 +13,9 @@ class Track {
   bool likedShe;
   final int duration;
   final String? mood;
-  final String? noteText;
-  final double lyricOffset;
+  String? noteText;
+  String? noteAuthor;
+  double lyricOffset;
 
   Track({
     required this.id,
@@ -28,6 +29,7 @@ class Track {
     required this.duration,
     this.mood,
     this.noteText,
+    this.noteAuthor,
     this.lyricOffset = 0,
   });
 
@@ -61,6 +63,7 @@ class Track {
         duration: (j['duration'] is num) ? (j['duration'] as num).toInt() : 0,
         mood: j['mood']?.toString(),
         noteText: j['note_text']?.toString(),
+        noteAuthor: j['note_author']?.toString(),
         lyricOffset: (j['lyric_offset'] is num) ? (j['lyric_offset'] as num).toDouble() : 0.0,
       );
 }
@@ -94,8 +97,8 @@ class UserProfile {
   final String name;
   final String? avatarUrl;
   final String? bannerUrl;
-  final String statusText;
-  final String? pinnedTrackId;
+  String statusText;
+  String? pinnedTrackId;
   final int totalPlays;
   final Map<String, int> artistSec;
 
@@ -114,9 +117,7 @@ class UserProfile {
     final rawSec = j['artist_sec'];
     final secMap = <String, int>{};
     if (rawSec is Map) {
-      rawSec.forEach((k, v) {
-        if (v is num) secMap[k.toString()] = v.toInt();
-      });
+      rawSec.forEach((k, v) { if (v is num) secMap[k.toString()] = v.toInt(); });
     }
     return UserProfile(
       id: (j['id'] ?? 'he').toString(),
@@ -149,10 +150,12 @@ class ArtistSummary {
   final int trackCount;
   final int listenSec;
   final String coverUrl;
-  const ArtistSummary({
-    required this.name,
-    required this.trackCount,
-    required this.listenSec,
-    required this.coverUrl,
-  });
+  const ArtistSummary({required this.name, required this.trackCount, required this.listenSec, required this.coverUrl});
+}
+
+class JamMessage {
+  final String author;
+  final String text;
+  final DateTime ts;
+  const JamMessage(this.author, this.text, this.ts);
 }

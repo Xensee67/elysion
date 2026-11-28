@@ -4,7 +4,7 @@ import '../models/models.dart';
 import '../services/audio_controller.dart';
 import '../theme/elysion_theme.dart';
 import '../widgets/elysion_brand.dart';
-import '../widgets/mesh_background.dart';
+import '../widgets/shader_canvas.dart';
 import 'artist_screen.dart';
 
 class FullPlayerSheet extends StatefulWidget {
@@ -41,9 +41,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
   void _onCtrlUpdate() {
     if (!mounted) return;
     final tr = widget.ctrl.currentTrack;
-    if (_mode == 'lyrics' && tr != null && tr.id != _lyricsForId) {
-      _loadLyrics(tr);
-    }
+    if (_mode == 'lyrics' && tr != null && tr.id != _lyricsForId) _loadLyrics(tr);
     setState(() {});
   }
 
@@ -53,10 +51,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
     setState(() => _loadingLyrics = true);
     final data = await widget.ctrl.getLyrics(tr);
     if (mounted && _lyricsForId == tr.id) {
-      setState(() {
-        _lyrics = data;
-        _loadingLyrics = false;
-      });
+      setState(() { _lyrics = data; _loadingLyrics = false; });
     }
   }
 
@@ -65,24 +60,88 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
     return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
   }
 
+  void _openAudioToolsSheet() {
+    final ctrl = widget.ctrl;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF120B24),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Скорость воспроизведения', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [0.85, 1.0, 1.15].map((spd) {
+                    final on = (ctrl.playbackSpeed - spd).abs() < 0.02;
+                    final lbl = spd < 1 ? '0.85× Slowed' : (spd > 1 ? '1.15× Speed' : '1.0× Обычная');
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: on ? ctrl.palette.c2 : cAlpha(Colors.white, 0.1),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: () { ctrl.setSpeed(spd); setModal(() {}); },
+                          child: Text(lbl, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 18),
+                const Text('Таймер сна', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [0, 15, 30, 60].map((m) {
+                    final on = ctrl.sleepMinutes == m;
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: on ? ctrl.palette.c2 : cAlpha(Colors.white, 0.1),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: () { ctrl.setSleepTimer(m); setModal(() {}); },
+                          child: Text(m == 0 ? 'Выкл' : '${m}м', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.ctrl;
     final tr = ctrl.currentTrack;
     final pal = ctrl.palette;
-    final user = ctrl.activeUser ?? 'he';
 
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         children: [
           Positioned.fill(
-            child: NativeMeshBackground(
+            child: NativeShaderPlayerBg(
               mode: ctrl.playerBgStyle,
-              c1: pal.c1,
-              c2: pal.c2,
-              c3: pal.c3,
+              colors4: ctrl.coverColors4,
               dimmed: _mode == 'lyrics',
+              playing: ctrl.player.playing,
             ),
           ),
           SafeArea(
@@ -90,15 +149,11 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
               child: Column(
                 children: [
-                  // Header
                   Container(width: 40, height: 4, decoration: BoxDecoration(color: cAlpha(Colors.white, 0.22), borderRadius: BorderRadius.circular(4))),
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30, color: Colors.white),
-                      ),
+                      IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30, color: Colors.white)),
                       Expanded(
                         child: Column(
                           children: [
@@ -108,11 +163,12 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                           ],
                         ),
                       ),
-                      const SizedBox(width: 48),
+                      IconButton(
+                        onPressed: tr == null ? null : () => showTrackOptionsSheet(context, ctrl, tr),
+                        icon: const Icon(Icons.more_horiz_rounded, color: Colors.white70),
+                      ),
                     ],
                   ),
-
-                  // Center stage: Cover / Lyrics / Queue
                   Expanded(
                     child: tr == null
                         ? const Center(child: Text('Нет активного трека', style: TextStyle(color: Colors.white54)))
@@ -122,8 +178,6 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                                 ? _buildQueueStage(ctrl)
                                 : _buildCoverStage(tr),
                   ),
-
-                  // Title + Artist + Dual Hearts
                   if (tr != null && _mode == 'cover') ...[
                     Row(
                       children: [
@@ -135,9 +189,9 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                               const SizedBox(height: 3),
                               GestureDetector(
                                 onTap: () {
-                                  final firstArtist = tr.artistsList.isNotEmpty ? tr.artistsList.first : tr.artist;
+                                  final first = tr.artistsList.isNotEmpty ? tr.artistsList.first : tr.artist;
                                   Navigator.of(context).pop();
-                                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(ctrl: ctrl, artistName: firstArtist)));
+                                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArtistScreen(ctrl: ctrl, artistName: first)));
                                 },
                                 child: Text(tr.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: cAlpha(Colors.white, 0.65))),
                               ),
@@ -146,17 +200,10 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                         ),
                         const SizedBox(width: 12),
                         GestureDetector(
-                          onTap: () {
-                            HapticFeedback.lightImpact();
-                            ctrl.toggleLike(tr);
-                          },
+                          onTap: () { HapticFeedback.lightImpact(); ctrl.toggleLike(tr); },
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                            decoration: BoxDecoration(
-                              color: cAlpha(Colors.white, 0.10),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: cAlpha(Colors.white, 0.14)),
-                            ),
+                            decoration: BoxDecoration(color: cAlpha(Colors.white, 0.10), borderRadius: BorderRadius.circular(999), border: Border.all(color: cAlpha(Colors.white, 0.14))),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -169,10 +216,8 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                   ],
-
-                  // Progress scrubber
                   StreamBuilder<Duration>(
                     stream: ctrl.player.positionStream,
                     builder: (_, snap) {
@@ -191,12 +236,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                               inactiveTrackColor: cAlpha(Colors.white, 0.22),
                               thumbColor: Colors.white,
                             ),
-                            child: Slider(
-                              value: curMs,
-                              min: 0,
-                              max: maxMs,
-                              onChanged: (v) => ctrl.player.seek(Duration(milliseconds: v.round())),
-                            ),
+                            child: Slider(value: curMs, min: 0, max: maxMs, onChanged: (v) => ctrl.player.seek(Duration(milliseconds: v.round()))),
                           ),
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -213,27 +253,13 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                     },
                   ),
                   const SizedBox(height: 8),
-
-                  // Playback controls
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      IconButton(
-                        onPressed: ctrl.toggleRepeat,
-                        icon: Icon(Icons.repeat_rounded, color: ctrl.repeatOne ? pal.c2 : cAlpha(Colors.white, 0.55)),
-                      ),
-                      IconButton(
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          ctrl.prevTrack(forcePrev: false);
-                        },
-                        icon: const Icon(Icons.skip_previous_rounded, size: 36, color: Colors.white),
-                      ),
+                      IconButton(onPressed: ctrl.toggleRepeat, icon: Icon(Icons.repeat_rounded, color: ctrl.repeatOne ? pal.c2 : cAlpha(Colors.white, 0.55))),
+                      IconButton(onPressed: () { HapticFeedback.selectionClick(); ctrl.prevTrack(forcePrev: false); }, icon: const Icon(Icons.skip_previous_rounded, size: 36, color: Colors.white)),
                       GestureDetector(
-                        onTap: () {
-                          HapticFeedback.lightImpact();
-                          ctrl.togglePlay();
-                        },
+                        onTap: () { HapticFeedback.lightImpact(); ctrl.togglePlay(); },
                         child: Container(
                           width: 70,
                           height: 70,
@@ -241,22 +267,11 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                           child: Icon(ctrl.player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 38, color: kBgDark),
                         ),
                       ),
-                      IconButton(
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          ctrl.nextTrack();
-                        },
-                        icon: const Icon(Icons.skip_next_rounded, size: 36, color: Colors.white),
-                      ),
-                      IconButton(
-                        onPressed: ctrl.toggleShuffle,
-                        icon: Icon(Icons.shuffle_rounded, color: ctrl.shuffle ? pal.c2 : cAlpha(Colors.white, 0.55)),
-                      ),
+                      IconButton(onPressed: () { HapticFeedback.selectionClick(); ctrl.nextTrack(); }, icon: const Icon(Icons.skip_next_rounded, size: 36, color: Colors.white)),
+                      IconButton(onPressed: ctrl.toggleShuffle, icon: Icon(Icons.shuffle_rounded, color: ctrl.shuffle ? pal.c2 : cAlpha(Colors.white, 0.55))),
                     ],
                   ),
-                  const SizedBox(height: 12),
-
-                  // Bottom action dock (Lyrics, Queue, Like)
+                  const SizedBox(height: 10),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
@@ -264,14 +279,8 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                         setState(() => _mode = _mode == 'lyrics' ? 'cover' : 'lyrics');
                         if (_mode == 'lyrics' && tr != null) _loadLyrics(tr);
                       }),
-                      _modeBtn(Icons.queue_music_rounded, _mode == 'queue', () {
-                        setState(() => _mode = _mode == 'queue' ? 'cover' : 'queue');
-                      }),
-                      _modeBtn(
-                        (tr != null && tr.isLikedBy(user)) ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                        tr != null && tr.isLikedBy(user),
-                        () { if (tr != null) ctrl.toggleLike(tr); },
-                      ),
+                      _modeBtn(Icons.tune_rounded, ctrl.playbackSpeed != 1.0 || ctrl.sleepMinutes > 0, _openAudioToolsSheet),
+                      _modeBtn(Icons.queue_music_rounded, _mode == 'queue', () => setState(() => _mode = _mode == 'queue' ? 'cover' : 'queue')),
                     ],
                   ),
                 ],
@@ -283,32 +292,22 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
     );
   }
 
-  Widget _modeBtn(IconData icon, bool active, VoidCallback onTap) {
-    return IconButton(
-      onPressed: onTap,
-      icon: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: active ? cAlpha(Colors.white, 0.16) : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
+  Widget _modeBtn(IconData icon, bool active, VoidCallback onTap) => IconButton(
+        onPressed: onTap,
+        icon: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(color: active ? cAlpha(Colors.white, 0.16) : Colors.transparent, borderRadius: BorderRadius.circular(14)),
+          child: Icon(icon, size: 22, color: active ? Colors.white : cAlpha(Colors.white, 0.58)),
         ),
-        child: Icon(icon, size: 22, color: active ? Colors.white : cAlpha(Colors.white, 0.58)),
-      ),
-    );
-  }
+      );
 
   Widget _buildCoverStage(Track tr) {
     final coverSize = (MediaQuery.of(context).size.width - 56).clamp(240.0, 340.0);
     return GestureDetector(
       onHorizontalDragUpdate: (d) => setState(() => _dragDx = (_dragDx + d.delta.dx).clamp(-110.0, 110.0)),
       onHorizontalDragEnd: (_) {
-        if (_dragDx < -52) {
-          HapticFeedback.lightImpact();
-          widget.ctrl.nextTrack();
-        } else if (_dragDx > 52) {
-          HapticFeedback.lightImpact();
-          widget.ctrl.prevTrack(forcePrev: true);
-        }
+        if (_dragDx < -52) { HapticFeedback.lightImpact(); widget.ctrl.nextTrack(); }
+        else if (_dragDx > 52) { HapticFeedback.lightImpact(); widget.ctrl.prevTrack(forcePrev: true); }
         setState(() => _dragDx = 0);
       },
       child: Center(
@@ -316,20 +315,19 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
           duration: _dragDx == 0 ? const Duration(milliseconds: 240) : Duration.zero,
           curve: Curves.easeOutCubic,
           transform: Matrix4.translationValues(_dragDx * 0.7, 0, 0),
-          child: TrackCover(url: tr.coverUrl, size: coverSize, radius: 28),
+          child: Hero(
+            tag: 'elysion-active-cover',
+            child: TrackCover(url: tr.coverUrl, size: coverSize, radius: 28),
+          ),
         ),
       ),
     );
   }
 
   Widget _buildLyricsStage(Track tr) {
-    if (_loadingLyrics) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white54, strokeWidth: 2));
-    }
+    if (_loadingLyrics) return const Center(child: CircularProgressIndicator(color: Colors.white54, strokeWidth: 2));
     final lyr = _lyrics;
-    if (lyr == null || lyr.isEmpty) {
-      return Center(child: Text('Текст для этого трека пока не найден', style: TextStyle(color: cAlpha(Colors.white, 0.5))));
-    }
+    if (lyr == null || lyr.isEmpty) return Center(child: Text('Текст для этого трека пока не найден', style: TextStyle(color: cAlpha(Colors.white, 0.5))));
     if (lyr.synced.isEmpty) {
       return SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 24),
@@ -373,10 +371,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                 final active = i == activeIdx;
                 final past = i < activeIdx;
                 return GestureDetector(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    widget.ctrl.player.seek(line.time);
-                  },
+                  onTap: () { HapticFeedback.selectionClick(); widget.ctrl.player.seek(line.time); },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     child: AnimatedOpacity(
@@ -387,10 +382,7 @@ class _FullPlayerSheetState extends State<FullPlayerSheet> {
                         curve: Curves.easeOutCubic,
                         alignment: Alignment.centerLeft,
                         scale: active ? 1.03 : 0.985,
-                        child: Text(
-                          line.text,
-                          style: const TextStyle(fontSize: 22, height: 1.32, fontWeight: FontWeight.w800, color: Colors.white),
-                        ),
+                        child: Text(line.text, style: const TextStyle(fontSize: 22, height: 1.32, fontWeight: FontWeight.w800, color: Colors.white)),
                       ),
                     ),
                   ),
