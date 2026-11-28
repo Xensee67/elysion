@@ -27,7 +27,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android scaffold & apply Elysion Native v1.2 patch
+      - name: Generate Android scaffold & apply Elysion Native v1.3 patch
         working-directory: flutter-app
         run: |
           flutter create --org com.elysion --project-name elysion_native --platforms android .
@@ -39,12 +39,12 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Build Elysion Native v1.2 Release APK
+      - name: Build Elysion Native v1.3 Release APK
         working-directory: flutter-app
         run: flutter build apk --release
 
-      - name: Upload Elysion Native v1.2 APK
+      - name: Upload Elysion Native v1.3 APK
         uses: actions/upload-artifact@v4
         with:
-          name: Elysion-Native-v1.2-OnePlus15-APK
+          name: Elysion-Native-v1.3-OnePlus15-APK
           path: flutter-app/build/app/outputs/flutter-apk/app-release.apk
