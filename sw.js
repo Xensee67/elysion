@@ -1,4 +1,4 @@
-const CACHE_NAME = 'elysion-v32-cache';
+const CACHE_NAME = 'elysion-v32-cache-p1';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-512.png', './icon-1024.png'];
 
 self.addEventListener('install', (e) => {
