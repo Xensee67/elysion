@@ -257,7 +257,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       children: [
                         _sectionHeader(Icons.headphones_rounded, 'Воспроизведение и звук', 'Эквалайзер и таймер сна', p),
                         const SizedBox(height: 14),
-                        const Text('Эквалайзер / Bass Boost', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Движение под музыку'), value: ctrl.bassEnabled, onChanged: (on) async {
+                          final ok = await ctrl.enableBass(on);
+                          if (!ok && context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Для этого эффекта нужен доступ к звуку')));
+                        }),
+                        if (ctrl.eqGains.isNotEmpty) SizedBox(width: double.infinity, height: 44, child: CustomPaint(painter: _EqCurve(ctrl.eqGains, p.c2))),
+                        const Text('Эквалайзер', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
                         const SizedBox(height: 10),
                         GridView.count(
                           shrinkWrap: true,
@@ -588,4 +593,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
         ),
       );
+}
+
+class _EqCurve extends CustomPainter {
+  final List<double> gains;
+  final Color color;
+  _EqCurve(this.gains, this.color);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path();
+    for (var i = 0; i < gains.length; i++) {
+      final x = gains.length == 1 ? 0.0 : size.width * i / (gains.length - 1);
+      final y = size.height * (0.5 - gains[i].clamp(-6, 6) / 14);
+      if (i == 0) { path.moveTo(x, y); } else { path.lineTo(x, y); }
+    }
+    canvas.drawPath(path, Paint()..color = color..strokeWidth = 2..style = PaintingStyle.stroke);
+  }
+  @override
+  bool shouldRepaint(_EqCurve old) => old.gains != gains || old.color != color;
 }

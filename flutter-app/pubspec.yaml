@@ -1,7 +1,7 @@
 name: elysion_native
 description: Elysion Native — private music streaming app for Roma & Masha.
 publish_to: 'none'
-version: 1.4.0+5
+version: 1.5.0+6
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -16,6 +16,9 @@ dependencies:
   shared_preferences: ^2.3.2
   cached_network_image: ^3.4.1
   google_fonts: ^6.2.1
+  share_plus: ^10.1.4
+  file_picker: ^8.3.7
+  permission_handler: ^11.4.0
   path_provider: ^2.1.4
 
 dev_dependencies:

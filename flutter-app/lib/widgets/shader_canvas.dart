@@ -7,6 +7,7 @@ class NativeShaderPlayerBg extends StatefulWidget {
   final List<Color> colors4;
   final bool dimmed;
   final bool playing;
+  final double Function()? bass;
 
   const NativeShaderPlayerBg({
     super.key,
@@ -14,6 +15,7 @@ class NativeShaderPlayerBg extends StatefulWidget {
     required this.colors4,
     this.dimmed = false,
     this.playing = true,
+    this.bass,
   });
 
   @override
@@ -55,7 +57,7 @@ class _NativeShaderPlayerBgState extends State<NativeShaderPlayerBg> with Single
     for (int i = 0; i < 4; i++) {
       _cur[i] = Color.lerp(_cur[i], widget.colors4[i], lf) ?? widget.colors4[i];
     }
-    final targetDim = widget.dimmed ? 0.54 : 1.0;
+    final targetDim = (widget.dimmed ? 0.54 : 1.0) * (1 + (widget.bass?.call() ?? 0) * 0.25);
     _dimCur += (targetDim - _dimCur) * (dt * 4.5).clamp(0.0, 1.0);
   }
 
@@ -140,12 +142,14 @@ class NativeShaderWaveBg extends StatefulWidget {
   final String style; // 'silk' | 'aurora' | 'pulsar'
   final List<Color> colors4;
   final bool playing;
+  final double Function()? bass;
 
   const NativeShaderWaveBg({
     super.key,
     required this.style,
     required this.colors4,
     this.playing = true,
+    this.bass,
   });
 
   @override
@@ -212,7 +216,7 @@ class _NativeShaderWaveBgState extends State<NativeShaderWaveBg> with SingleTick
       child: AnimatedBuilder(
         animation: _ctrl,
         builder: (_, __) => CustomPaint(
-          painter: _WaveShaderPainter(_program!, _phase, widget.playing ? 0.65 : 0.28, styleFloat, _cur),
+          painter: _WaveShaderPainter(_program!, _phase, widget.playing ? (widget.bass == null ? 0.65 : 0.28 + widget.bass!() * 0.72) : 0.28, styleFloat, _cur),
           size: Size.infinite,
         ),
       ),

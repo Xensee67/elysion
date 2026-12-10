@@ -1375,7 +1375,7 @@ class _HomeShellState extends State<HomeShell> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          NativeShaderWaveBg(style: ctrl.waveBgStyle, colors4: ctrl.coverColors4, playing: ctrl.player.playing),
+          NativeShaderWaveBg(bass: ctrl.bassEnabled ? () => ctrl.bass : null, style: ctrl.waveBgStyle, colors4: ctrl.coverColors4, playing: ctrl.player.playing),
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(

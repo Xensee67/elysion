@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-const String elysionNativeVersion = 'v1.4';
-const String elysionNativeVersionName = 'Импульс перемен';
+const String elysionNativeVersion = 'v1.5';
+const String elysionNativeVersionName = 'В такт';
 
 class NativeChangelogItem {
   final String version;
@@ -11,6 +11,7 @@ class NativeChangelogItem {
 }
 
 const List<NativeChangelogItem> elysionNativeChangelog = [
+  NativeChangelogItem('v1.5', 'В такт', 'Общая очередь, карточки цитат и движение фона под музыку.'),
   NativeChangelogItem(
     'v1.4',
     'Импульс перемен',

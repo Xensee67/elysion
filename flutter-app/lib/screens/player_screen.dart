@@ -198,7 +198,9 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
         if (_lastTrackId != t.id) {
           _lastTrackId = t.id;
           _lastActiveLine = -1;
-          if (_showLyrics) ctrl.loadLyricsForCurrent();
+          if (_showLyrics) WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _showLyrics && ctrl.currentTrack?.id == t.id) ctrl.loadLyricsForCurrent();
+          });
           if (_coverPager.hasClients && ctrl.currentIndex >= 0 && ctrl.currentIndex < ctrl.queue.length) {
             final curPage = _coverPager.page?.round() ?? -1;
             if (curPage != ctrl.currentIndex) {
@@ -246,6 +248,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
                         NativeShaderPlayerBg(
                           mode: ctrl.playerBgMode,
                           colors4: ctrl.coverColors4,
+                          bass: ctrl.bassEnabled ? () => ctrl.bass : null,
                           dimmed: _showLyrics || _showQueue,
                           playing: ctrl.player.playing,
                         ),
@@ -781,7 +784,7 @@ class _PlayerScreenState extends State<PlayerScreen> with SingleTickerProviderSt
                 onNotification: (n) {
                   if (n is ScrollStartNotification && n.dragDetails != null) {
                     _manualLyricsScroll = true;
-                  } else if (n is ScrollEndNotification) {
+                  } else if (n is ScrollEndNotification && _manualLyricsScroll) {
                     _manualLyricsScroll = false;
                     _lastManualScroll = DateTime.now();
                   }

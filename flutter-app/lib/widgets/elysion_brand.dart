@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'dart:convert';
 import 'dart:math';
+import 'package:share_plus/share_plus.dart';
+import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -872,6 +874,24 @@ class QuoteCardScreen extends StatefulWidget {
 }
 
 class _QuoteCardScreenState extends State<QuoteCardScreen> {
+  final _card = GlobalKey();
+  Future<void> _export(bool share) async {
+    try {
+      final boundary = _card.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      final image = await boundary.toImage(pixelRatio: 3);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (data == null) return;
+      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      if (share) {
+        await Share.shareXFiles([XFile.fromData(bytes, mimeType: 'image/png')], fileNameOverrides: ['Elysion.png']);
+      } else {
+        await FilePicker.platform.saveFile(dialogTitle: 'Сохранить карточку', fileName: 'Elysion.png', bytes: bytes);
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не удалось экспортировать карточку')));
+    }
+  }
   final Set<int> _selected = {0};
 
   @override
@@ -892,7 +912,9 @@ class _QuoteCardScreenState extends State<QuoteCardScreen> {
                 children: [
                   IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded, color: Colors.white)),
                   const Expanded(child: Text('Карточка-цитата', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800))),
-                  TextButton(
+                  IconButton(tooltip: 'Сохранить картинку', icon: const Icon(Icons.download), onPressed: quoteLines.isEmpty ? null : () => _export(false)),
+                  IconButton(tooltip: 'Поделиться картинкой', icon: const Icon(Icons.share), onPressed: quoteLines.isEmpty ? null : () => _export(true)),
+                  IconButton(tooltip: 'Копировать текст',
                     onPressed: quoteLines.isEmpty
                         ? null
                         : () {
@@ -900,7 +922,7 @@ class _QuoteCardScreenState extends State<QuoteCardScreen> {
                             Clipboard.setData(ClipboardData(text: text));
                             ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Цитата скопирована — можно отправить Маше')));
                           },
-                    child: const Text('Копировать', style: TextStyle(color: Color(0xFFFB5A68), fontWeight: FontWeight.w800)),
+                    icon: const Icon(Icons.copy_rounded),
                   ),
                 ],
               ),
@@ -908,7 +930,7 @@ class _QuoteCardScreenState extends State<QuoteCardScreen> {
             // Live Preview Card
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-              child: Container(
+              child: RepaintBoundary(key: _card, child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
@@ -949,7 +971,7 @@ class _QuoteCardScreenState extends State<QuoteCardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),

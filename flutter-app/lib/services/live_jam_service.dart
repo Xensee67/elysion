@@ -16,8 +16,7 @@ class LiveJamService {
     try {
       final wsUrl = '${kSupabaseUrl.replaceFirst('https://', 'wss://')}/realtime/v1/websocket?apikey=$kSupabaseKey&vsn=1.0.0';
       _ws = await WebSocket.connect(wsUrl).timeout(const Duration(seconds: 8));
-      connected = true;
-      onStatusChanged?.call(true);
+      final joinRef = '${_ref++}';
 
       _send({
         'topic': 'realtime:elysion-live-v13',
@@ -28,18 +27,23 @@ class LiveJamService {
             'presence': {'key': presenceKey},
           }
         },
-        'ref': '${_ref++}',
+        'ref': joinRef,
       });
 
       _hbTimer = Timer.periodic(const Duration(seconds: 25), (_) {
         _send({'topic': 'phoenix', 'event': 'heartbeat', 'payload': {}, 'ref': '${_ref++}'});
       });
 
+      final socket = _ws;
       _ws!.listen(
         (raw) {
           try {
             final msg = jsonDecode(raw.toString()) as Map<String, dynamic>;
             final ev = msg['event'];
+            if (ev == 'phx_reply' && msg['ref'] == joinRef && msg['payload']?['status'] == 'ok') {
+              connected = true;
+              onStatusChanged?.call(true);
+            }
             if (ev == 'broadcast') {
               final p = msg['payload'];
               if (p is Map<String, dynamic>) {
@@ -50,10 +54,14 @@ class LiveJamService {
           } catch (_) {}
         },
         onDone: () {
+          if (!identical(socket, _ws)) return;
+          _hbTimer?.cancel();
           connected = false;
           onStatusChanged?.call(false);
         },
         onError: (_) {
+          if (!identical(socket, _ws)) return;
+          _hbTimer?.cancel();
           connected = false;
           onStatusChanged?.call(false);
         },
@@ -75,7 +83,7 @@ class LiveJamService {
     _send({
       'topic': 'realtime:elysion-live-v13',
       'event': 'broadcast',
-      'payload': {'type': 'broadcast', 'event': 'jam', 'payload': payload},
+      'payload': {'type': 'broadcast', 'event': 'jam_evt', 'payload': {...payload, 'ts': DateTime.now().millisecondsSinceEpoch}},
       'ref': '${_ref++}',
     });
   }
@@ -83,8 +91,9 @@ class LiveJamService {
   Future<void> disconnect() async {
     _hbTimer?.cancel();
     _hbTimer = null;
-    try { await _ws?.close(); } catch (_) {}
+    final old = _ws;
     _ws = null;
+    try { await old?.close(); } catch (_) {}
     connected = false;
     onStatusChanged?.call(false);
   }

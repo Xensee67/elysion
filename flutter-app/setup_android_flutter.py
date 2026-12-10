@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Elysion Native v1.4 («Импульс перемен») — Android 15 / OnePlus 15 Native Patcher:
-- Permanent keystore signing (com.elysion.native, versionCode 5, versionName "1.4")
+Elysion Native v1.5 («Импульс перемен») — Android 15 / OnePlus 15 Native Patcher:
+- Permanent keystore signing (com.elysion.native, versionCode 6, versionName "1.5")
 - Seamless Android 12-15 SplashScreen (eliminates white squircle frame completely)
 - Adaptive Icon (Coral Glass foreground + #09070B obsidian background)
 - Live Alerts MediaSession + Android 13+ POST_NOTIFICATIONS runtime request
@@ -37,8 +37,8 @@ if os.path.exists(kts_path):
     s = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.elysion.native"', s)
     s = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 24', s)
     s = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', s)
-    s = re.sub(r'versionCode\s*=\s*[^\n]+', 'versionCode = 5', s)
-    s = re.sub(r'versionName\s*=\s*[^\n]+', 'versionName = "1.4"', s)
+    s = re.sub(r'versionCode\s*=\s*[^\n]+', 'versionCode = 6', s)
+    s = re.sub(r'versionName\s*=\s*[^\n]+', 'versionName = "1.5"', s)
     if has_keystore and 'elysion.keystore' not in s:
         signing_kts = """    signingConfigs {
         create("release") {
@@ -52,15 +52,15 @@ if os.path.exists(kts_path):
         s = s.replace('buildTypes {', signing_kts, 1)
         s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
     with open(kts_path, 'w', encoding='utf-8') as f: f.write(s)
-    print("Patched build.gradle.kts -> com.elysion.native v1.2 (versionCode 5)")
+    print("Patched build.gradle.kts -> com.elysion.native v1.5 (versionCode 6)")
 elif os.path.exists(groovy_path):
     with open(groovy_path, 'r', encoding='utf-8') as f: s = f.read()
     s = re.sub(r'applicationId\s+["\'][^"\']+["\']', 'applicationId "com.elysion.native"', s)
     s = re.sub(r'minSdk\s+\S+', 'minSdk 24', s)
     s = re.sub(r'minSdkVersion\s+\S+', 'minSdkVersion 24', s)
     s = re.sub(r'targetSdk\s+\S+', 'targetSdk 35', s)
-    s = re.sub(r'versionCode\s+\S+', 'versionCode 5', s)
-    s = re.sub(r'versionName\s+\S+', 'versionName "1.4"', s)
+    s = re.sub(r'versionCode\s+\S+', 'versionCode 6', s)
+    s = re.sub(r'versionName\s+\S+', 'versionName "1.5"', s)
     if has_keystore and 'elysion.keystore' not in s:
         signing_groovy = """    signingConfigs {
         release {
@@ -121,6 +121,52 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
 class MainActivity : AudioServiceActivity() {{
+    private var spectrum: android.media.audiofx.Visualizer? = null
+    private var spectrumId = 0
+    private var fft = ByteArray(0)
+    private var foreground = true
+
+    private fun releaseBass() {{
+        spectrum?.release()
+        spectrum = null
+        spectrumId = 0
+    }}
+
+    override fun onPause() {{
+        foreground = false
+        releaseBass()
+        super.onPause()
+    }}
+
+    override fun onResume() {{
+        super.onResume()
+        foreground = true
+    }}
+
+    private fun readBass(id: Int): Double {{
+        if (!foreground || id <= 0) return 0.0
+        return try {{
+            if (spectrumId != id) {{
+                releaseBass()
+                val effect = android.media.audiofx.Visualizer(id)
+                spectrum = effect
+                effect.captureSize = android.media.audiofx.Visualizer.getCaptureSizeRange().last()
+                fft = ByteArray(effect.captureSize)
+                effect.enabled = true
+                spectrumId = id
+            }}
+            val effect = spectrum ?: return 0.0
+            if (effect.getFft(fft) != 0) return 0.0
+            val hz = effect.samplingRate / 1000.0 / fft.size
+            var peak = 0.0
+            for (bin in 1 until fft.size / 2) {{
+                if (bin * hz > 160) break
+                if (bin * hz >= 20) peak = maxOf(peak, Math.hypot(fft[2 * bin].toDouble(), fft[2 * bin + 1].toDouble()))
+            }}
+            (peak / 90).coerceIn(0.0, 1.0)
+        }} catch (_: RuntimeException) {{ releaseBass(); 0.0 }}
+    }}
+
     private val bridgeChannelName = "com.elysion.native/bridge"
     private val tiltChannelName = "com.elysion.native/tilt"
     private val pickImageReq = 9127
@@ -163,6 +209,8 @@ class MainActivity : AudioServiceActivity() {{
         bridgeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, bridgeChannelName)
         bridgeChannel?.setMethodCallHandler {{ call, result ->
             when (call.method) {{
+                "readBass" -> result.success(readBass(call.arguments as? Int ?: 0))
+                "releaseBass" -> {{ releaseBass(); result.success(null) }}
                 "updateWidget" -> {{
                     val title = call.argument<String>("title") ?: "Elysion"
                     val artist = call.argument<String>("artist") ?: "Твоя коллекция"
@@ -863,6 +911,8 @@ if os.path.exists(manifest_path):
     with open(manifest_path, 'r', encoding='utf-8') as f: m = f.read()
     m = re.sub(r'android:label="[^"]+"', 'android:label="Elysion"', m, count=1)
     perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
@@ -922,4 +972,4 @@ for sub in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipm
 test_dir = os.path.join(ROOT, "test")
 if os.path.isdir(test_dir):
     shutil.rmtree(test_dir)
-print("ELYSION NATIVE ANDROID PATCH v1.4 COMPLETE!")
+print("ELYSION NATIVE ANDROID PATCH v1.5 COMPLETE!")
