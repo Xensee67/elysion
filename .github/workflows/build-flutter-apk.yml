@@ -37,6 +37,27 @@ jobs:
         working-directory: flutter-app
         run: |
           flutter pub get
+          python3 - <<'PYFIX'
+          import json
+          import re
+          from pathlib import Path
+          from urllib.parse import urlparse, unquote
+
+          config = json.loads(Path('.dart_tool/package_config.json').read_text())
+          package = next(p for p in config['packages'] if p['name'] == 'file_picker')
+          root = Path(unquote(urlparse(package['rootUri']).path))
+          if not root.is_absolute():
+              root = (Path('.dart_tool') / root).resolve()
+          gradle = next((p for p in (root / 'android/build.gradle', root / 'android/build.gradle.kts') if p.exists()), None)
+          if gradle is None:
+              raise SystemExit('file_picker Android Gradle file missing')
+          source = gradle.read_text()
+          updated, count = re.subn(r'(?m)^(\s*compileSdk(?:Version)?\s*(?:=\s*)?)34\b', r'\g<1>36', source)
+          if count != 1:
+              raise SystemExit(f'Expected one compileSdk 34 in {gradle}, found {count}')
+          gradle.write_text(updated)
+          print('file_picker compileSdk set to 36')
+          PYFIX
           flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build Elysion Native v1.5 Release APK
